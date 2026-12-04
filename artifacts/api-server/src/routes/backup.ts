@@ -210,6 +210,19 @@ function computeCrc32(buf: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+function copyRecursiveSync(src: string, dest: string) {
+  const exists = fs.existsSync(src);
+  const stats = exists && fs.statSync(src);
+  if (exists && stats && stats.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    fs.readdirSync(src).forEach((childItemName) => {
+      copyRecursiveSync(path.join(src, childItemName), path.join(dest, childItemName));
+    });
+  } else if (exists) {
+    fs.copyFileSync(src, dest);
+  }
+}
+
 function getDosTimeDate(date: Date): { dosTime: number; dosDate: number } {
   const year = Math.max(1980, date.getFullYear());
   const month = date.getMonth() + 1;
@@ -485,6 +498,18 @@ export function performBackup(reason: string = "manual"): { success: boolean; pa
     console.error("Failed to generate backup sha256 checksum:", e);
   }
 
+  // Also backup all system uploads, images, documents, passports, and attachments to guarantee 100% comprehensive preservation
+  try {
+    const uploadsSrc = path.resolve(process.cwd(), "public/uploads");
+    if (fs.existsSync(uploadsSrc)) {
+      const uploadsDest = backupFilePath + ".uploads";
+      fs.mkdirSync(uploadsDest, { recursive: true });
+      copyRecursiveSync(uploadsSrc, uploadsDest);
+    }
+  } catch (e) {
+    console.error("Failed to backup public/uploads directory:", e);
+  }
+
   // Prune older backups if exceeding max limit
   try {
     const allBackups = fs.readdirSync(dir)
@@ -499,6 +524,10 @@ export function performBackup(reason: string = "manual"): { success: boolean; pa
         try { if (fs.existsSync(item.fullPath + "-wal")) fs.unlinkSync(item.fullPath + "-wal"); } catch (e) {}
         try { if (fs.existsSync(item.fullPath + "-shm")) fs.unlinkSync(item.fullPath + "-shm"); } catch (e) {}
         try { if (fs.existsSync(item.fullPath + ".sha256")) fs.unlinkSync(item.fullPath + ".sha256"); } catch (e) {}
+        try {
+          const upDir = item.fullPath + ".uploads";
+          if (fs.existsSync(upDir)) fs.rmSync(upDir, { recursive: true, force: true });
+        } catch (e) {}
       }
     }
   } catch (e) {
