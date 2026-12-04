@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import zlib from "node:zlib";
+import crypto from "node:crypto";
 import multer from "multer";
 import { getAuthUser } from "./auth";
 import { db, getActiveDatabasePath, createDatabaseInstance, resetEntireDatabase } from "../lib/sqlite";
@@ -478,7 +479,6 @@ export function performBackup(reason: string = "manual"): { success: boolean; pa
   // Generate SHA-256 checksum file for backup integrity verification
   try {
     const fileBuffer = fs.readFileSync(backupFilePath);
-    const crypto = require("node:crypto");
     const hash = crypto.createHash("sha256").update(fileBuffer).digest("hex");
     fs.writeFileSync(backupFilePath + ".sha256", `${hash}  ${backupFileName}\n`, "utf8");
   } catch (e) {
