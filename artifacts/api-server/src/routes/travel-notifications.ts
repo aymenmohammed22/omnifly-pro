@@ -8064,41 +8064,44 @@ export async function send4WhatsAppCompressedBackup(params: {
       ? requestedFileName
       : `OmniFly_Backup_${stamp}.zip`;
 
-    const attemptProfiles = isZipPayload
-      ? [
-          {
-            uploadName: safeAsciiZipName,
-            mime: "application/zip",
-            phonesValue: senderPhoneClean
-          },
-          {
-            uploadName: safeAsciiZipName,
-            mime: "application/x-zip-compressed",
-            phonesValue: senderPhoneClean
-          },
-          {
-            uploadName: safeAsciiZipName,
-            mime: "application/zip",
-            phonesValue: senderPhoneClean.startsWith("+") ? senderPhoneClean : `+${senderPhoneClean}`
-          }
-        ]
-      : [
-          {
-            uploadName: /^[A-Za-z0-9._-]+$/.test(requestedFileName) ? requestedFileName : `OmniFly_Backup_${stamp}.db`,
-            mime: "application/octet-stream",
-            phonesValue: senderPhoneClean
-          },
-          {
-            uploadName: `OmniFly_Backup_${stamp}.db`,
-            mime: "application/x-sqlite3",
-            phonesValue: senderPhoneClean
-          },
-          {
-            uploadName: `OmniFly_Backup_${stamp}.db`,
-            mime: "application/octet-stream",
-            phonesValue: senderPhoneClean.startsWith("+") ? senderPhoneClean : `+${senderPhoneClean}`
-          }
-        ];
+    const attemptProfiles = [
+      {
+        field: "document_file",
+        uploadName: `OmniFly_Backup_${stamp}.bin`,
+        mime: "application/octet-stream",
+        phonesValue: senderPhoneClean
+      },
+      {
+        field: "file",
+        uploadName: `OmniFly_Backup_${stamp}.bin`,
+        mime: "application/octet-stream",
+        phonesValue: senderPhoneClean
+      },
+      {
+        field: "media",
+        uploadName: `OmniFly_Backup_${stamp}.bin`,
+        mime: "application/octet-stream",
+        phonesValue: senderPhoneClean
+      },
+      {
+        field: "document_file",
+        uploadName: safeAsciiZipName,
+        mime: "application/zip",
+        phonesValue: senderPhoneClean
+      },
+      {
+        field: "file",
+        uploadName: safeAsciiZipName,
+        mime: "application/zip",
+        phonesValue: senderPhoneClean
+      },
+      {
+        field: "document_file",
+        uploadName: safeAsciiZipName,
+        mime: "application/x-zip-compressed",
+        phonesValue: senderPhoneClean.startsWith("+") ? senderPhoneClean : `+${senderPhoneClean}`
+      }
+    ];
 
     const sentByLabel = params.triggerType === "manual_test"
       ? "النسخ الاحتياطي لقاعدة البيانات (اختبار يدوي - 4WhatsApp)"
@@ -8118,7 +8121,7 @@ export async function send4WhatsAppCompressedBackup(params: {
         form.set("recipient", phoneCheck.formattedWithPlus);
         form.set("message", params.messageText || `نسخة احتياطية مضغوطة من قاعدة البيانات (${attempt.uploadName})`);
         form.set("token", apiToken);
-        form.set("document_file", dbBlob, attempt.uploadName);
+        form.set(attempt.field, dbBlob, attempt.uploadName);
 
         const apiRes = await fourWaHttpRequest(apiEndpoint, {
           method: "POST",
