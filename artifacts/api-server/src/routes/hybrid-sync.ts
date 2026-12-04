@@ -1367,6 +1367,59 @@ router.post("/sync/configure", (req, res) => {
   res.json({ ok: true, summary: getLocalSyncStatusSummary(nextMode === "local" ? undefined : tenantId) });
 });
 
+router.get("/sync/test-connection", async (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: "غير مصرح" });
+
+  const cfg = masterDb.prepare("SELECT * FROM sync_runtime_config WHERE id = 1").get() as any;
+  const cloudUrl = String(cfg?.cloud_server_url || "").trim().replace(/\/+$/, "");
+  const rawSyncToken = cfg?.encrypted_sync_token ? decryptHybridSecret(cfg.encrypted_sync_token) : "";
+
+  if (!cloudUrl) {
+    return res.json({
+      online: false,
+      configured: false,
+      error: "لم يتم ضبط عنوان الخادم السحابي بعد",
+    });
+  }
+
+  const start = Date.now();
+  try {
+    const ctrl = new AbortController();
+    const tm = setTimeout(() => ctrl.abort(), 6000);
+    const resp = await fetch(`${cloudUrl}/api/cloud/ping`, {
+      method: "GET",
+      headers: rawSyncToken ? { "x-sync-token": rawSyncToken } : {},
+      signal: ctrl.signal,
+    });
+    clearTimeout(tm);
+    const latencyMs = Date.now() - start;
+    if (resp.ok) {
+      return res.json({
+        online: true,
+        configured: true,
+        latencyMs,
+        cloudServerUrl: cloudUrl,
+      });
+    }
+    const errBody = await resp.json().catch(() => ({}));
+    return res.json({
+      online: false,
+      configured: true,
+      statusCode: resp.status,
+      error: errBody.error || `استجاب الخادم السحابي برمز ${resp.status}`,
+      cloudServerUrl: cloudUrl,
+    });
+  } catch (err: any) {
+    return res.json({
+      online: false,
+      configured: true,
+      error: err?.message || "تعذر الوصول إلى الخادم السحابي",
+      cloudServerUrl: cloudUrl,
+    });
+  }
+});
+
 router.get("/sync/config-public", (req, res) => {
   const cfg = (masterDb.prepare("SELECT mode, cloud_server_url, installation_id, tenant_id, tenant_code, local_alias_code, company_name, is_bootstrapped FROM sync_runtime_config WHERE id = 1").get() as any) || {};
   res.json({

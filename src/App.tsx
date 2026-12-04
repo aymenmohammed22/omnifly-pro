@@ -593,6 +593,7 @@ function Router() {
 }
 
 import { LicenseExpiryBanner } from "@/components/LicenseExpiryBanner";
+import { CloudSyncDisconnectModal } from "@/components/CloudSyncDisconnectModal";
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -676,6 +677,7 @@ function App() {
           <WouterRouter base={((import.meta as any).env?.BASE_URL || "").replace(/\/$/, "")}>
             <AuthProvider>
               <LicenseExpiryBanner />
+              <CloudSyncDisconnectModal />
               <Router />
             </AuthProvider>
           </WouterRouter>
