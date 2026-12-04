@@ -1989,18 +1989,33 @@ export async function runBidirectionalSync(reason: "manual" | "auto" = "manual")
     let conflictsCount = 0;
 
     try {
-      // Step 1: Online Health & Cloud License / Device Verification Ping
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      let pingRes: Response;
-      try {
-        pingRes = await fetch(`${cloudUrl}/api/cloud/ping`, {
-          method: "GET",
-          headers: { "x-sync-token": rawSyncToken },
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeout);
+      // Step 1: Online Health & Cloud License / Device Verification Ping with 25s timeout & retry for sleeping instances
+      let pingRes: Response | null = null;
+      let lastPingErr: any = null;
+
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 25000);
+        try {
+          pingRes = await fetch(`${cloudUrl}/api/cloud/ping`, {
+            method: "GET",
+            headers: { "x-sync-token": rawSyncToken },
+            signal: controller.signal,
+          });
+          clearTimeout(timeout);
+          if (pingRes && pingRes.ok) break;
+        } catch (err) {
+          clearTimeout(timeout);
+          lastPingErr = err;
+          if (attempt === 1) {
+            // Wait 2s before retry
+            await new Promise(r => setTimeout(r, 2000));
+          }
+        }
+      }
+
+      if (!pingRes || !pingRes.ok) {
+        throw new Error(lastPingErr?.message || "الخادم السحابي غير متاح حالياً (قد يكون الخادم في وضع السكون ويحتاج بضع ثوانٍ للاستيقاظ، يرجى المحاولة مرة أخرى).");
       }
 
       if (pingRes.status === 403 || pingRes.status === 401) {
