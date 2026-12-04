@@ -228,33 +228,35 @@ export function CloudSyncDisconnectModal() {
               </div>
             </div>
 
-            <DialogDescription className="text-xs text-slate-700 font-medium leading-relaxed pt-2 space-y-3">
-              <div className="bg-amber-50/80 border border-amber-200 p-3.5 rounded-2xl space-y-2">
-                <p className="text-slate-800 font-bold leading-normal">
-                  أنت تعمل حالياً في وضع الربط السحابي المباشر، ولكن تعذر الاتصال بالخادم السحابي أو انقطع اتصال الإنترنت لإكمال العمليات السحابية المباشرة.
-                </p>
-                <p className="text-slate-800 font-bold leading-normal">
-                  هل ترغب في الاستمرار والعمل على <span className="text-amber-900 underline font-black">قاعدة البيانات المحلية مؤقتاً</span>؟
-                </p>
-              </div>
-
-              {/* Data Safety Assurance Box */}
-              <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-2xl flex items-start gap-2.5">
-                <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-                <div className="text-[11px] text-emerald-900 space-y-1">
-                  <span className="font-black block">ضمان الحفاظ على البيانات بنسبة 100%:</span>
-                  <span>
-                    جميع العمليات والفواتير والحجوزات والقيود التي تنشئها الآن سيتم حفظها محلياً بأعلى درجات الأمان، وبمجرد عودة الاتصال بالإنترنت سيقوم النظام تلقائياً برفعها وتحديث الخادم السحابي لحظياً دون أي فقدان أو تعارض.
-                  </span>
+            <DialogDescription asChild>
+              <div className="text-xs text-slate-700 font-medium leading-relaxed pt-2 space-y-3">
+                <div className="bg-amber-50/80 border border-amber-200 p-3.5 rounded-2xl space-y-2">
+                  <div className="text-slate-800 font-bold leading-normal">
+                    أنت تعمل حالياً في وضع الربط السحابي المباشر، ولكن تعذر الاتصال بالخادم السحابي أو انقطع اتصال الإنترنت لإكمال العمليات السحابية المباشرة.
+                  </div>
+                  <div className="text-slate-800 font-bold leading-normal">
+                    هل ترغب في الاستمرار والعمل على <span className="text-amber-900 underline font-black">قاعدة البيانات المحلية مؤقتاً</span>؟
+                  </div>
                 </div>
-              </div>
 
-              {lastCheckError && (
-                <div className="p-2.5 bg-red-50 border border-red-200 text-red-800 text-[11px] font-bold rounded-xl flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                  <span>{lastCheckError}</span>
+                {/* Data Safety Assurance Box */}
+                <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-2xl flex items-start gap-2.5">
+                  <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                  <div className="text-[11px] text-emerald-900 space-y-1">
+                    <span className="font-black block">ضمان الحفاظ على البيانات بنسبة 100%:</span>
+                    <span>
+                      جميع العمليات والفواتير والحجوزات والقيود التي تنشئها الآن سيتم حفظها محلياً بأعلى درجات الأمان، وبمجرد عودة الاتصال بالإنترنت سيقوم النظام تلقائياً برفعها وتحديث الخادم السحابي لحظياً دون أي فقدان أو تعارض.
+                    </span>
+                  </div>
                 </div>
-              )}
+
+                {lastCheckError && (
+                  <div className="p-2.5 bg-red-50 border border-red-200 text-red-800 text-[11px] font-bold rounded-xl flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                    <span>{lastCheckError}</span>
+                  </div>
+                )}
+              </div>
             </DialogDescription>
           </DialogHeader>
 
