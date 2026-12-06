@@ -200,7 +200,7 @@ export default function Accounting() {
       c.customer_type === 'sub_customer' || 
       (c.office_id != null && Number(c.office_id) > 0) || 
       (c.partner_office_id != null && Number(c.partner_office_id) > 0) || 
-      (c.office_name && String(c.office_name).trim() !== '' && !String(c.office_name).includes('الرئيسي'))
+      (c.affiliation_type !== 'direct' && c.office_name && String(c.office_name).trim() !== '' && !String(c.office_name).includes('الرئيسي'))
     );
   };
 

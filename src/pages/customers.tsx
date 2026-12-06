@@ -10,10 +10,12 @@ import { Users, Plus, Search, Edit2, Trash2, UserCheck, Eye, Phone, Mail, MapPin
 import { printA4Html, generateStatementA4Html } from "@/lib/printUtils";
 import { dispatchWhatsApp } from "@/lib/whatsapp";
 import { SmartDeleteDialog } from "@/components/SmartDeleteDialog";
+import { useToast } from "@/hooks/use-toast";
+import { lanFetch } from "@/lib/lan-client";
 
 function fetchWithAuth<T>(url: string, options?: RequestInit): Promise<T> {
   const token = (typeof window !== "undefined" ? (sessionStorage.getItem("pos_token") || localStorage.getItem("pos_token")) : null) ?? "";
-  return fetch(url, {
+  return lanFetch(url, {
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -39,6 +41,7 @@ const TYPE_BADGES: Record<string, { label: string; class: string }> = {
 
 export default function TravelCustomersPage() {
   const qc = useQueryClient();
+  const { toast } = useToast();
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [affiliationFilter, setAffiliationFilter] = useState("");
@@ -100,6 +103,7 @@ export default function TravelCustomersPage() {
     notes: "",
     customer_type: "individual",
     affiliation_type: "direct", // "direct" or "agency"
+    branch_id: "",
     office_id: "",
     office_name: "المكتب الرئيسي - المركز الرئيسي",
     office_phone: "",
@@ -130,6 +134,57 @@ export default function TravelCustomersPage() {
     queryKey: ["travel-offices-list"],
     queryFn: () => fetchWithAuth("/api/travel/offices")
   });
+
+  const { data: dbBranches = [], refetch: refetchBranches } = useQuery<any[]>({
+    queryKey: ["branches-list"],
+    queryFn: () => fetchWithAuth("/api/branches"),
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+
+  useEffect(() => {
+    if (modalOpen) {
+      refetchBranches();
+    }
+  }, [modalOpen, refetchBranches]);
+
+  const directBranches = useMemo(() => {
+    if (!Array.isArray(dbBranches)) return [];
+    return dbBranches.filter(
+      (b: any) =>
+        Number(b.active) !== 0 ||
+        (form.branch_id && String(b.id) === String(form.branch_id)) ||
+        (form.office_name && b.name === form.office_name)
+    );
+  }, [dbBranches, form.branch_id, form.office_name]);
+
+  const selectedDirectBranch = useMemo(() => {
+    if (directBranches.length === 0) return null;
+    return (
+      directBranches.find((b: any) => form.branch_id && String(b.id) === String(form.branch_id)) ||
+      directBranches.find((b: any) => form.office_name && b.name === form.office_name) ||
+      directBranches.find((b: any) => b.branch_type === "main" || Number(b.id) === 1) ||
+      directBranches[0]
+    );
+  }, [directBranches, form.branch_id, form.office_name]);
+
+  useEffect(() => {
+    if (!modalOpen || form.affiliation_type !== "direct" || !selectedDirectBranch) return;
+    const targetId = String(selectedDirectBranch.id);
+    const targetName = String(selectedDirectBranch.name || "");
+    const targetPhone = String(selectedDirectBranch.phone || "");
+    const needsSync =
+      form.branch_id !== targetId ||
+      !directBranches.some((b: any) => b.name === form.office_name);
+    if (needsSync) {
+      setForm(f => ({
+        ...f,
+        branch_id: targetId,
+        office_name: targetName,
+        office_phone: f.office_phone || targetPhone,
+      }));
+    }
+  }, [modalOpen, form.affiliation_type, form.branch_id, form.office_name, selectedDirectBranch, directBranches]);
 
   // Dynamic fetch of sub-accounts under 11200 (الذمم المدينة)
   const parentCode = "11200";
@@ -170,8 +225,12 @@ export default function TravelCustomersPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["customers-list"] });
+      toast({ title: editingCustomer ? "تم تحديث بيانات العميل بنجاح" : "تم تسجيل العميل بنجاح" });
       setModalOpen(false);
       resetForm();
+    },
+    onError: (err: any) => {
+      toast({ variant: "destructive", title: "تعذر حفظ بيانات العميل", description: err?.message || "يرجى المحاولة مرة أخرى" });
     }
   });
 
@@ -312,9 +371,10 @@ export default function TravelCustomersPage() {
       notes: "",
       customer_type: "individual",
       affiliation_type: "direct",
+      branch_id: directBranches[0] ? String(directBranches[0].id) : "",
       office_id: "",
-      office_name: "المكتب الرئيسي - المركز الرئيسي",
-      office_phone: "",
+      office_name: directBranches[0]?.name || "المكتب الرئيسي - المركز الرئيسي",
+      office_phone: directBranches[0]?.phone || "",
       account_code: ""
     });
   };
@@ -341,8 +401,9 @@ export default function TravelCustomersPage() {
       notes: c.notes || "",
       customer_type: c.customer_type || "individual",
       affiliation_type: c.affiliation_type || "direct",
+      branch_id: c.branch_id ? String(c.branch_id) : "",
       office_id: c.office_id ? String(c.office_id) : "",
-      office_name: c.office_name || (c.affiliation_type === 'agency' ? "مكتب وسيط" : "المكتب الرئيسي"),
+      office_name: c.branch_name || c.office_name || (c.affiliation_type === 'agency' ? "مكتب وسيط" : "المكتب الرئيسي"),
       office_phone: c.office_phone || "",
       account_code: c.account_code || ""
     });
@@ -370,6 +431,38 @@ export default function TravelCustomersPage() {
         office_name: ""
       }));
     }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = (form.name || "").trim().toLowerCase();
+    const trimmedNum = (form.customer_number || "").trim();
+
+    if (!trimmedName) {
+      toast({ variant: "destructive", title: "تنبيه", description: "يرجى إدخال اسم العميل الكامل بالعربية" });
+      return;
+    }
+
+    // Check for duplicate name or customer number
+    const duplicate = customers.find((c: any) => {
+      if (editingCustomer && Number(c.id) === Number(editingCustomer.id)) return false;
+      const cName = (c.name || "").trim().toLowerCase();
+      const cNum = (c.customer_number || "").trim();
+      if (cName === trimmedName) return true;
+      if (trimmedNum && cNum && cNum === trimmedNum) return true;
+      return false;
+    });
+
+    if (duplicate) {
+      toast({
+        variant: "destructive",
+        title: "بيانات مكررة",
+        description: "عذراً، اسم العميل أو رقم العميل موجود مسبقاً في النظام. يرجى إدخال اسم أو رقم مختلف لتجنب التكرار."
+      });
+      return;
+    }
+
+    saveMutation.mutate(form);
   };
 
   return (
@@ -485,7 +578,7 @@ export default function TravelCustomersPage() {
                             {isDirect ? (
                               <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
                                 <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                                <span>مباشر: {c.office_name || "المكتب الرئيسي"}</span>
+                                <span>مباشر: {c.branch_name || c.office_name || "المكتب الرئيسي"}</span>
                               </div>
                             ) : (
                               <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold bg-amber-50 text-amber-900 border border-amber-200">
@@ -560,33 +653,40 @@ export default function TravelCustomersPage() {
           </CardContent>
         </Card>
 
-        {/* Add / Edit Customer Modal */}
+        {/* Add / Edit Customer Modal (Matching Screenshot Design) */}
         <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>{editingCustomer ? "تعديل بيانات العميل" : "تسجيل عميل جديد"}</DialogTitle>
-              <DialogDescription>
+          <DialogContent className="max-w-4xl max-h-[95vh] overflow-y-auto" dir="rtl">
+            <DialogHeader className="border-b pb-3">
+              <DialogTitle className="text-lg font-bold text-slate-900">
+                {editingCustomer ? "تعديل بيانات العميل" : "تسجيل عميل جديد"}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
                 إدخال بيانات التواصل والتصنيف وجواز السفر مع تحديد تبعية المكتب والجهة
               </DialogDescription>
             </DialogHeader>
 
-            <form
-              onSubmit={e => {
-                e.preventDefault();
-                saveMutation.mutate(form);
-              }}
-              className="space-y-4 py-2"
-            >
+            <form onSubmit={handleSubmit} className="space-y-5 py-3">
 
-              <div className="space-y-3">
-                <label className="text-xs font-extrabold text-slate-700 flex items-center gap-1">
-                  <Building2 className="w-4 h-4 text-primary shrink-0" />
-                  <span>تبعية العميل، وجهة التعامل (المكتب / الوكالة التابع لها) *</span>
+              {/* Section 1: تبعية العميل */}
+              <div className="space-y-2">
+                <label className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 border-r-4 border-primary pr-2">
+                  <span>تبعية العميل</span>
                 </label>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {/* Option 1: Direct Customer */}
                   <div
-                    onClick={() => setForm(f => ({ ...f, affiliation_type: 'direct', office_id: "", office_name: "المكتب الرئيسي - المركز الرئيسي", account_code: "" }))}
+                    onClick={() => {
+                      const defBranch = selectedDirectBranch || directBranches[0];
+                      setForm(f => ({
+                        ...f,
+                        affiliation_type: 'direct',
+                        branch_id: defBranch ? String(defBranch.id) : f.branch_id,
+                        office_id: "",
+                        office_name: defBranch?.name || "المكتب الرئيسي - المركز الرئيسي",
+                        office_phone: defBranch?.phone || "",
+                        account_code: ""
+                      }));
+                    }}
                     className={`relative flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
                       form.affiliation_type === 'direct'
                         ? 'border-primary bg-primary/5 ring-1 ring-primary'
@@ -603,9 +703,9 @@ export default function TravelCustomersPage() {
                       />
                     </div>
                     <div className="flex flex-col text-right">
-                      <span className="text-xs font-extrabold text-slate-900">🏢 تابع للمكتب مباشرة (عميل مباشر)</span>
-                      <span className="text-[10px] text-slate-500 mt-1 leading-relaxed">
-                        العميل يتعامل مباشرة مع مكتبنا الرئيسي / الإدارة أو أحد فروعنا
+                      <span className="text-xs font-extrabold text-slate-900">تابع للمكتب مباشرة (عميل مباشر)</span>
+                      <span className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                        العميل يتعامل مباشرة مع مكتبنا الرئيسي / الإدارة أو أحد فرعينا
                       </span>
                     </div>
                   </div>
@@ -629,9 +729,9 @@ export default function TravelCustomersPage() {
                       />
                     </div>
                     <div className="flex flex-col text-right">
-                      <span className="text-xs font-extrabold text-slate-900">🏬 تابع لمكتب / وكيل وسيط</span>
-                      <span className="text-[10px] text-slate-500 mt-1 leading-relaxed">
-                        العميل محول أو مسجل عن طريق مكتب سفر أو وكيل فرعي ووسيط
+                      <span className="text-xs font-extrabold text-slate-900">تابع لمكتب / وكيل وسيط</span>
+                      <span className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                        العميل محول أو مسجل عن طريق مكتب سفر أو وكيل فرعي وسيط
                       </span>
                     </div>
                   </div>
@@ -639,22 +739,50 @@ export default function TravelCustomersPage() {
 
                 {/* Sub-selection depending on affiliation */}
                 {form.affiliation_type === 'direct' ? (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5 pt-1">
                     <label className="text-xs font-bold text-slate-700">اختر فرع / مقر المكتب الرئيسي *</label>
                     <select
-                      value={form.office_name || "المكتب الرئيسي - المركز الرئيسي (صنعاء / الرياض) - هاتف: +967 1 200300"}
-                      onChange={e => setForm(f => ({ ...f, office_name: e.target.value, office_id: "" }))}
+                      value={directBranches.length > 0 ? (selectedDirectBranch ? String(selectedDirectBranch.id) : "") : (form.office_name || "المكتب الرئيسي - المركز الرئيسي (صنعاء / الرياض)")}
+                      onChange={e => {
+                        if (directBranches.length > 0) {
+                          const picked = directBranches.find((b: any) => String(b.id) === e.target.value);
+                          if (picked) {
+                            setForm(f => ({
+                              ...f,
+                              branch_id: String(picked.id),
+                              office_name: picked.name,
+                              office_phone: picked.phone || "",
+                              office_id: ""
+                            }));
+                          }
+                        } else {
+                          setForm(f => ({ ...f, office_name: e.target.value, office_id: "", branch_id: "" }));
+                        }
+                      }}
                       className="flex h-10 w-full rounded-md border border-input bg-white px-3 py-2 text-xs font-bold text-slate-900"
                     >
-                      <option value="المكتب الرئيسي - المركز الرئيسي (صنعاء / الرياض) - هاتف: +967 1 200300">
-                        🏢 المكتب الرئيسي - المركز الرئيسي (صنعاء / الرياض) - هاتف: +967 1 200300
-                      </option>
-                      <option value="فرع عدن - شارع تسعين">🏢 فرع عدن - شارع تسعين - هاتف: +967 2 300400</option>
-                      <option value="فرع الرياض - حي الملز">🏢 فرع الرياض - حي الملز - هاتف: +966 11 400500</option>
+                      {directBranches.length > 0 ? (
+                        directBranches.map((b: any, idx: number) => (
+                          <option key={`branch-opt-${b.id || idx}`} value={String(b.id)}>
+                            {b.name}{b.code ? ` (${b.code})` : ""}{b.city ? ` - ${b.city}` : ""}{b.phone ? ` (هاتف: ${b.phone})` : ""}{Number(b.active) === 0 ? " [معطل]" : ""}
+                          </option>
+                        ))
+                      ) : (
+                        <>
+                          <option value="المكتب الرئيسي - المركز الرئيسي (صنعاء / الرياض)">
+                            المكتب الرئيسي - المركز الرئيسي (صنعاء / الرياض)
+                          </option>
+                          <option value="فرع عدن - شارع تسعين">فرع عدن - شارع تسعين</option>
+                          <option value="فرع الرياض - حي الملز">فرع الرياض - حي الملز</option>
+                        </>
+                      )}
                     </select>
+                    <p className="text-[11px] text-slate-500">
+                      عميل مباشر للمكتب، سيتم إنشاء حساب مالي مستقل وكشف حساب خاص به ضمن دليل الحسابات (1200).
+                    </p>
                   </div>
                 ) : (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5 pt-1">
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-bold text-slate-700">الوكيل / المكتب الوسيط *</label>
                       <button
@@ -678,7 +806,7 @@ export default function TravelCustomersPage() {
                     >
                       <option value="" disabled>-- اختر المكتب / الوكيل الوسيط --</option>
                       {offices.map((o: any, idx) => (
-                        <option key={`customers-o-id-${o.id || idx}-${idx}`} value={o.id}>🏬 {o.name} {o.phone ? `(هاتف: ${o.phone})` : ""}</option>
+                        <option key={`customers-o-id-${o.id || idx}-${idx}`} value={o.id}>{o.name} {o.phone ? `(هاتف: ${o.phone})` : ""}</option>
                       ))}
                       <option value="NEW_OFFICE" className="font-bold text-primary">+ إضافة مكتب جديد...</option>
                     </select>
@@ -686,196 +814,151 @@ export default function TravelCustomersPage() {
                 )}
               </div>
 
-              {/* Dynamic Chart of Accounts sub-account linkage selection */}
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                {form.affiliation_type === 'agency' ? (
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                        <Building2 className="w-4 h-4 text-purple-600" />
-                        <span>حساب المكتب الوسيط المعتمد في شجرة الحسابات:</span>
-                      </label>
-                      <span className="text-[11px] font-mono font-bold text-purple-700 bg-purple-100 px-2 py-0.5 rounded-md border border-purple-200">
-                        كود الحساب: {form.account_code || "11200"}
-                      </span>
-                    </div>
-
-                    <div className="p-3 bg-purple-50/80 border border-purple-200 rounded-xl flex items-center justify-between">
-                      <div>
-                        <div className="text-xs font-black text-purple-950">
-                          {form.office_name ? `حساب: ${form.office_name}` : "يرجى تحديد المكتب الوسيط من القائمة أعلاه"}
-                        </div>
-                        <div className="text-[11px] text-purple-700 font-mono mt-0.5">
-                          دليل الحسابات &gt; الأصول المتداولة (الذمم المدينة - مكاتب ووكلاء وشركاء) &gt; {form.account_code || "11200"}
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-[10px] font-bold bg-purple-700 text-white px-2.5 py-1 rounded-lg inline-flex items-center gap-1 shadow-sm">
-                          <Lock className="w-3 h-3" />
-                          حساب مقفل ومرتبط تلقائياً
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs space-y-1.5 text-amber-950">
-                      <div className="font-bold text-amber-900 flex items-center gap-1.5">
-                        <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
-                        <span>قاعدة الأمان والنزاهة المحاسبية (حظر فتح حساب مستقل):</span>
-                      </div>
-                      <p className="text-amber-800 text-[11px] leading-relaxed">
-                        نظراً لأن هذا العميل يتبع مكتباً وكيلاً وسيطاً، <strong>يمنع النظام منعاً باتاً إنشاء أي حساب منفصل أو كشف حساب مستقل لهذا العميل في شجرة الحسابات</strong>. 
-                        وتُرحل وتُضاف كافة العمليات والتذاكر والمعاملات والتأثيرات المالية مباشرة إلى <strong>كشف حساب المكتب الوسيط ({form.office_name || 'المكتب المختار'})</strong> مع ذكر اسم هذا العميل صراحة في بيانات وسطور كل قيد وفاتورة.
-                      </p>
-                    </div>
+              {/* Section 2: بيانات العميل */}
+              <div className="space-y-3 pt-1">
+                <label className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 border-r-4 border-primary pr-2">
+                  <span>بيانات العميل</span>
+                </label>
+                
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">رقم العميل (Customer ID / Code)</label>
+                    <Input
+                      placeholder="CUST-1001 أو يترك تلقائياً"
+                      value={form.customer_number}
+                      onChange={e => setForm(f => ({ ...f, customer_number: e.target.value }))}
+                      className="h-10 text-xs font-mono"
+                    />
                   </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
-                      <FileText className="w-3.5 h-3.5 text-blue-600" />
-                      <span>رابط الحساب بدليل الحسابات (شجرة الحسابات) للعميل المباشر *</span>
-                    </label>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">تصنيف العميل (Category) *</label>
                     <select
-                      value={form.account_code}
-                      onChange={e => setForm(f => ({ ...f, account_code: e.target.value }))}
-                      className="flex h-10 w-full rounded-md border border-input bg-white px-3 py-2 text-xs font-bold text-slate-900"
+                      value={form.customer_type}
+                      onChange={e => setForm(f => ({ ...f, customer_type: e.target.value }))}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-semibold"
                     >
-                      <option value="">✨ إنشاء حساب جديد ومستقل للعميل تلقائياً (الذمم المدينة 11200)</option>
-                      {subAccounts.map((acc: any, idx) => (
-                        <option key={`customers-acc-code-${acc.code || idx}-${idx}`} value={acc.code}>
-                          {acc.code} - {acc.name} (ذمم مدينة)
-                        </option>
-                      ))}
+                      <option value="individual">عميل فرد (Individual)</option>
+                      <option value="corporate">شركة / جهة (Corporate)</option>
+                      <option value="vip">عميل دائم VIP</option>
+                      <option value="debtor">عميل مدين (Debtor)</option>
                     </select>
-                    <p className="text-[11px] text-muted-foreground">
-                      عميل مباشر للمكتب: سيتم إنشاء حساب مالي مستقل وكشف حساب خاص به ضمن دليل الحسابات (11200).
-                    </p>
                   </div>
-                )}
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">رقم العميل (Customer ID / Code)</label>
-                  <Input
-                    placeholder="مثال: CUST-1001 أو يترك تلقائياً"
-                    value={form.customer_number}
-                    onChange={e => setForm(f => ({ ...f, customer_number: e.target.value }))}
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">الاسم الكامل بالعربية *</label>
+                    <Input
+                      required
+                      placeholder="مثال: عبدالله محمد العتيبي"
+                      value={form.name}
+                      onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                      className="h-10 text-xs"
+                    />
+                  </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">تصنيف العميل (Category) *</label>
-                  <select
-                    value={form.customer_type}
-                    onChange={e => setForm(f => ({ ...f, customer_type: e.target.value }))}
-                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                  >
-                    <option value="individual">عميل فرد (Individual)</option>
-                    <option value="corporate">شركة / جهة (Corporate)</option>
-                    <option value="vip">عميل دائم VIP</option>
-                    <option value="debtor">عميل مدين (Debtor)</option>
-                  </select>
-                </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">الاسم بالإنجليزية (حسب الجواز)</label>
+                    <Input
+                      placeholder="مثال: ABDULLAH MOHAMMED ALOTAIBI"
+                      value={form.name_en}
+                      onChange={e => setForm(f => ({ ...f, name_en: e.target.value }))}
+                      className="h-10 text-xs font-mono"
+                    />
+                  </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">الاسم الكامل بالعربية *</label>
-                  <Input
-                    required
-                    placeholder="مثال: عبدالله محمد العتيبي"
-                    value={form.name}
-                    onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">رقم الهاتف الأساسي *</label>
+                    <Input
+                      required
+                      placeholder="0500000000"
+                      value={form.phone}
+                      onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
+                      className="h-10 text-xs font-mono"
+                    />
+                  </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">الاسم بالإنجليزية (حسب الجواز)</label>
-                  <Input
-                    placeholder="مثال: ABDULLAH MOHAMMED ALOTAIBI"
-                    value={form.name_en}
-                    onChange={e => setForm(f => ({ ...f, name_en: e.target.value }))}
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">هاتف بديل / واتساب</label>
+                    <Input
+                      placeholder="0550000000"
+                      value={form.alternate_phone}
+                      onChange={e => setForm(f => ({ ...f, alternate_phone: e.target.value }))}
+                      className="h-10 text-xs font-mono"
+                    />
+                  </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">رقم الهاتف الأساسي *</label>
-                  <Input
-                    required
-                    placeholder="0500000000"
-                    value={form.phone}
-                    onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">البريد الإلكتروني</label>
+                    <Input
+                      type="email"
+                      placeholder="client@email.com"
+                      value={form.email}
+                      onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
+                      className="h-10 text-xs"
+                    />
+                  </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">هاتف بديل / واتساب</label>
-                  <Input
-                    placeholder="0550000000"
-                    value={form.alternate_phone}
-                    onChange={e => setForm(f => ({ ...f, alternate_phone: e.target.value }))}
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">رقم جواز السفر</label>
+                    <Input
+                      placeholder="A1234567"
+                      value={form.passport_number}
+                      onChange={e => setForm(f => ({ ...f, passport_number: e.target.value }))}
+                      className="h-10 text-xs font-mono"
+                    />
+                  </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">البريد الإلكتروني</label>
-                  <Input
-                    type="email"
-                    placeholder="client@email.com"
-                    value={form.email}
-                    onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">تاريخ انتهاء الجواز</label>
+                    <Input
+                      type="date"
+                      value={form.passport_expiry_date}
+                      onChange={e => setForm(f => ({ ...f, passport_expiry_date: e.target.value }))}
+                      className="h-10 text-xs text-muted-foreground"
+                    />
+                  </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">رقم جواز السفر</label>
-                  <Input
-                    placeholder="مثال: A12345678"
-                    value={form.passport_number}
-                    onChange={e => setForm(f => ({ ...f, passport_number: e.target.value }))}
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">رقم الهوية الوطنية / السجل</label>
+                    <Input
+                      placeholder="1088776655"
+                      value={form.national_id}
+                      onChange={e => setForm(f => ({ ...f, national_id: e.target.value }))}
+                      className="h-10 text-xs font-mono"
+                    />
+                  </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">تاريخ انتهاء الجواز</label>
-                  <Input
-                    type="date"
-                    value={form.passport_expiry_date}
-                    onChange={e => setForm(f => ({ ...f, passport_expiry_date: e.target.value }))}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">رقم الهوية الوطنية / السجل</label>
-                  <Input
-                    placeholder="1088776655"
-                    value={form.national_id}
-                    onChange={e => setForm(f => ({ ...f, national_id: e.target.value }))}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">جهة العمل / الشركة</label>
-                  <Input
-                    placeholder="اسم جهة العمل"
-                    value={form.employer}
-                    onChange={e => setForm(f => ({ ...f, employer: e.target.value }))}
-                  />
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">جهة العمل / الشركة</label>
+                    <Input
+                      placeholder="اسم جهة العمل"
+                      value={form.employer}
+                      onChange={e => setForm(f => ({ ...f, employer: e.target.value }))}
+                      className="h-10 text-xs"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">ملاحظات العميل والتفضيلات</label>
+              {/* Section 3: ملاحظات العميل والتفصيلات */}
+              <div className="space-y-1.5 pt-1">
+                <label className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 border-r-4 border-primary pr-2">
+                  <span>ملاحظات العميل والتفصيلات</span>
+                </label>
                 <textarea
                   rows={2}
-                  className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                  placeholder="ملاحظات العميل الخاصة، التفضيلات، والتسهيلات الإئتمانية..."
+                  className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+                  placeholder="ملاحظات العميل الخاصة، التفضيلات، والتسهيلات الائتمانية..."
                   value={form.notes}
                   onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
                 />
               </div>
 
-              <DialogFooter className="pt-2">
-                <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>إلغاء</Button>
-                <Button type="submit" disabled={saveMutation.isPending} className="bg-primary hover:bg-primary/90 font-bold">
+              <DialogFooter className="pt-3 border-t gap-2 sm:gap-0">
+                <Button type="button" variant="outline" onClick={() => setModalOpen(false)} className="px-6 text-xs font-bold">
+                  إلغاء
+                </Button>
+                <Button type="submit" disabled={saveMutation.isPending} className="bg-primary hover:bg-primary/90 px-8 font-bold text-xs">
                   {saveMutation.isPending ? "جاري الحفظ..." : "حفظ بيانات العميل"}
                 </Button>
               </DialogFooter>

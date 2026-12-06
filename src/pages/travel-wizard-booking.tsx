@@ -254,6 +254,13 @@ export default function TravelWizardBookingPage() {
       toast({ title: "تنبيه", description: "يرجى كتابة اسم العميل الجديد", variant: "destructive" });
       return;
     }
+    const trimmed = newCustName.trim().toLowerCase();
+    const exists = customers.find((c: any) => (c.name || "").trim().toLowerCase() === trimmed);
+    if (exists) {
+      toast({ title: "تنبيه", description: "عذراً، اسم العميل موجود مسبقاً في النظام. يرجى إدخال اسم مختلف لتجنب التكرار.", variant: "destructive" });
+      return;
+    }
+
     setIsAddingCustomer(true);
     try {
       const res: any = await fetchWithAuth("/api/customers", {

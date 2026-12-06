@@ -107,6 +107,8 @@ const ADMIN_ONLY_PREFIXES = [
   "/backup",
   "/system-backup",
   "/settings",
+  "/main-server-settings",
+  "/device-management",
   "/document-print-settings",
 ];
 

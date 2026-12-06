@@ -14,10 +14,11 @@ import {
   Check, X, AlertTriangle, Layers, Warehouse, Briefcase, Key, ShieldAlert,
   Copy, Sparkles, Laptop
 } from "lucide-react";
+import { lanFetch } from "@/lib/lan-client";
 
 function fetchWithAuth<T>(url: string, options?: RequestInit): Promise<T> {
   const token = (typeof window !== "undefined" ? (sessionStorage.getItem("pos_token") || localStorage.getItem("pos_token")) : "") ?? "";
-  return fetch(url, {
+  return lanFetch(url, {
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -187,6 +188,9 @@ export default function TravelBranchesHubPage() {
     onSuccess: (savedData: any) => {
       qc.invalidateQueries({ queryKey: ["branches-central-overview"] });
       qc.invalidateQueries({ queryKey: ["branches-list-all"] });
+      qc.invalidateQueries({ queryKey: ["branches-list"] });
+      qc.invalidateQueries({ queryKey: ["branches"] });
+      qc.invalidateQueries({ queryKey: ["branches-list-for-safes"] });
       setBranchModalOpen(false);
       setEditingBranch(null);
       toast({ title: "تم حفظ بيانات الفرع بنجاح" });
@@ -228,6 +232,9 @@ export default function TravelBranchesHubPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["branches-central-overview"] });
       qc.invalidateQueries({ queryKey: ["branches-list-all"] });
+      qc.invalidateQueries({ queryKey: ["branches-list"] });
+      qc.invalidateQueries({ queryKey: ["branches"] });
+      qc.invalidateQueries({ queryKey: ["branches-list-for-safes"] });
       toast({ title: "تم تغيير حالة الفرع بنجاح" });
     },
     onError: (err: any) => toast({ variant: "destructive", title: "فشل تغيير الحالة", description: err.message })

@@ -3,10 +3,36 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
+const dgram = require('dgram');
+const os = require('os');
 const { spawn } = require('child_process');
 
 let backendProcess = null;
 let inProcessShutdownFn = null;
+let clientAgentHttpServer = null;
+let clientAgentUdpSocket = null;
+
+function parseLanClientLaunchOptions() {
+  const argv = process.argv || [];
+  const clientFlag = argv.includes('--client') || process.env.OMNIFLY_ROLE === 'client';
+  const serverArg = argv.find((a) => String(a).startsWith('--server='));
+  const devArg = argv.find((a) => String(a).startsWith('--device-id='));
+  const cliServer = serverArg ? String(serverArg).slice('--server='.length).trim().replace(/\/+$/, '') : '';
+  const cliDeviceId = devArg ? String(devArg).slice('--device-id='.length).trim().toUpperCase() : '';
+
+  let fileCfg = null;
+  try {
+    const cfgPath = path.join(app.getPath('userData'), 'lan-client-config.json');
+    if (fs.existsSync(cfgPath)) {
+      fileCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    }
+  } catch {}
+
+  const isClient = Boolean(clientFlag || (fileCfg && fileCfg.mode === 'client' && fileCfg.serverUrl));
+  const serverUrl = (cliServer || (fileCfg && fileCfg.serverUrl) || process.env.OMNIFLY_MAIN_SERVER_URL || '').replace(/\/+$/, '');
+  const deviceId = cliDeviceId || (fileCfg && fileCfg.deviceId) || '';
+  return { isClient, serverUrl, deviceId, fileCfg };
+}
 
 app.on('before-quit', () => {
   try {
@@ -21,6 +47,8 @@ app.on('before-quit', () => {
   if (typeof inProcessShutdownFn === 'function') {
     try { inProcessShutdownFn(); } catch (e) {}
   }
+
+  stopLanClientAgent();
 
   if (backendProcess) {
     try {
@@ -200,7 +228,7 @@ function startBackend(callback) {
         process.chdir(process.env.APP_ROOT);
       }
     } catch {}
-    process.env.HOST = '127.0.0.1';
+    process.env.HOST = process.env.OMNIFLY_BIND_HOST || '0.0.0.0';
     process.env.ELECTRON_WORKER_PORT = String(freePort);
     process.env.PORT = String(freePort);
     process.env.OMNIFLY_MODE = process.env.OMNIFLY_MODE || 'local';
@@ -275,7 +303,7 @@ function spawnExecPathBackend(serverScript, port, callback, triggerCallback) {
   const baseEnv = {
     ...process.env,
     NODE_ENV: 'production',
-    HOST: '127.0.0.1',
+    HOST: process.env.OMNIFLY_BIND_HOST || '0.0.0.0',
     ELECTRON_WORKER_PORT: String(port),
     PORT: String(port),
     OMNIFLY_MODE: process.env.OMNIFLY_MODE || 'local',
@@ -353,7 +381,7 @@ function spawnBackendProcess(serverScript, port, callback) {
   const utilityEnv = {
     ...process.env,
     NODE_ENV: 'production',
-    HOST: '127.0.0.1',
+    HOST: process.env.OMNIFLY_BIND_HOST || '0.0.0.0',
     ELECTRON_WORKER_PORT: String(port),
     PORT: String(port),
     OMNIFLY_MODE: process.env.OMNIFLY_MODE || 'local',
@@ -751,6 +779,164 @@ ipcMain.handle('check-online', async (event, cloudUrl) => {
   }
 });
 
+ipcMain.handle('get-lan-client-config', async () => {
+  try {
+    const cfgPath = path.join(app.getPath('userData'), 'lan-client-config.json');
+    if (fs.existsSync(cfgPath)) {
+      return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    }
+  } catch {}
+  return null;
+});
+
+ipcMain.handle('save-lan-client-config', async (event, cfg) => {
+  try {
+    const cfgPath = path.join(app.getPath('userData'), 'lan-client-config.json');
+    if (!cfg) {
+      if (fs.existsSync(cfgPath)) fs.unlinkSync(cfgPath);
+      return { ok: true };
+    }
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf8');
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('discover-lan-servers', async () => {
+  return new Promise((resolve) => {
+    const discovered = [];
+    const sock = dgram.createSocket('udp4');
+    let closed = false;
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      try { sock.close(); } catch {}
+      resolve(discovered);
+    };
+    sock.on('error', () => finish());
+    sock.on('message', (msg, rinfo) => {
+      try {
+        const data = JSON.parse(msg.toString('utf8'));
+        if (data && data.type === 'OMNIFLY_SERVER_OFFER') {
+          discovered.push({ ...data, remoteAddress: rinfo.address });
+        }
+      } catch {}
+    });
+    sock.bind(() => {
+      try {
+        sock.setBroadcast(true);
+        const probe = Buffer.from(JSON.stringify({ type: 'OMNIFLY_DISCOVER_SERVER' }), 'utf8');
+        sock.send(probe, 0, probe.length, 41234, '255.255.255.255');
+      } catch {}
+      setTimeout(finish, 1800);
+    });
+  });
+});
+
+function getOsUsernameSafe() {
+  try {
+    return os.userInfo().username || process.env.USERNAME || process.env.USER || '';
+  } catch {
+    return process.env.USERNAME || process.env.USER || '';
+  }
+}
+
+function startLanClientAgent(launchOpts) {
+  const clientIdentity = {
+    app: 'OmniFlyProClient',
+    hostname: os.hostname(),
+    osPlatform: `${os.platform()} ${os.arch()}`,
+    osUser: getOsUsernameSafe(),
+    clientVersion: '2.0.0-LAN',
+    deviceId: (launchOpts && launchOpts.deviceId) || '',
+  };
+
+  if (!clientAgentHttpServer) {
+    try {
+      const srv = http.createServer((req, res) => {
+        if (req.url === '/omnifly-client/identity' || req.url === '/health') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(clientIdentity));
+          return;
+        }
+        res.writeHead(404);
+        res.end('Not found');
+      });
+      srv.on('error', (err) => {
+        console.warn('[LAN Client Agent] HTTP :34567 notice:', err && err.message);
+      });
+      srv.listen(34567, '0.0.0.0', () => {
+        console.log('[LAN Client Agent] Identity server listening on :34567');
+      });
+      clientAgentHttpServer = srv;
+    } catch {}
+  }
+
+  if (!clientAgentUdpSocket) {
+    try {
+      const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+      sock.on('error', () => {
+        try { sock.close(); } catch {}
+        clientAgentUdpSocket = null;
+      });
+      sock.on('message', (msg, rinfo) => {
+        try {
+          const parsed = JSON.parse(msg.toString('utf8').trim());
+          if (parsed && parsed.type === 'OMNIFLY_SERVER_PROBE') {
+            const reply = Buffer.from(
+              JSON.stringify({
+                type: 'OMNIFLY_CLIENT_ANNOUNCE',
+                hostname: clientIdentity.hostname,
+                osPlatform: clientIdentity.osPlatform,
+                osUser: clientIdentity.osUser,
+                clientVersion: clientIdentity.clientVersion,
+                clientPort: 34567,
+              }),
+              'utf8'
+            );
+            sock.send(reply, 0, reply.length, rinfo.port || 41234, rinfo.address, () => {});
+          }
+        } catch {}
+      });
+      sock.bind(41234, () => {
+        try { sock.setBroadcast(true); } catch {}
+      });
+      clientAgentUdpSocket = sock;
+    } catch {}
+  }
+}
+
+function stopLanClientAgent() {
+  if (clientAgentHttpServer) {
+    try { clientAgentHttpServer.close(); } catch {}
+    clientAgentHttpServer = null;
+  }
+  if (clientAgentUdpSocket) {
+    try { clientAgentUdpSocket.close(); } catch {}
+    clientAgentUdpSocket = null;
+  }
+}
+
+function buildOfflineClientHtml(targetUrl) {
+  const checkedTime = new Date().toLocaleTimeString('ar-SA');
+  return `<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="UTF-8"><title>OmniFly Pro Client</title><style>body{font-family:Segoe UI,Tahoma,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px}.card{background:#1e293b;border:2px solid #f59e0b;border-radius:20px;max-width:480px;width:100%;padding:28px;text-align:center}h1{margin:0 0 12px;font-size:20px;color:#fbbf24}p{font-size:13px;line-height:1.7;color:#cbd5e1}.meta{font-size:11px;color:#94a3b8;margin-top:8px}button{margin-top:16px;background:#f59e0b;color:#0f172a;border:none;border-radius:10px;padding:10px 22px;font-weight:900;cursor:pointer}</style></head><body><div class="card"><h1>تعذر الاتصال بخادم OmniFly Pro</h1><p>يرجى التأكد من تشغيل الجهاز الرئيسي ومن اتصالك بنفس الشبكة المحلية (${targetUrl || 'Main Server'})، ثم حاول مرة أخرى.</p><div class="meta">آخر فحص للاتصال: ${checkedTime}</div><button onclick="location.reload()">إعادة المحاولة</button></div></body></html>`;
+}
+
+function loadClientPortalWithFallback(serverUrl, deviceId) {
+  const clientUrl = `${serverUrl}/client${deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : ''}`;
+  const req = http.get(`${serverUrl}/api/lan/server-info`, (res) => {
+    res.resume();
+    if (mainWindow) mainWindow.loadURL(clientUrl);
+  });
+  req.setTimeout(3500, () => req.destroy());
+  req.on('error', () => {
+    if (mainWindow) {
+      mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(buildOfflineClientHtml(serverUrl))}`);
+    }
+  });
+}
+
 function runApp() {
   app.whenReady().then(async () => {
     try {
@@ -762,9 +948,23 @@ function runApp() {
       }
     } catch (e) {}
 
-    // 1. ابدأ تشغيل السيرفر وقاعدة البيانات في الخلفية أولاً
+    const launchOpts = parseLanClientLaunchOptions();
+    if (launchOpts.isClient && launchOpts.serverUrl) {
+      // CLIENT MODE: Zero local SQLite DB & Zero local backend server — connects directly to Main Server
+      startLanClientAgent(launchOpts);
+      createWindow();
+      loadClientPortalWithFallback(launchOpts.serverUrl, launchOpts.deviceId);
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) {
+          createWindow();
+          loadClientPortalWithFallback(launchOpts.serverUrl, launchOpts.deviceId);
+        }
+      });
+      return;
+    }
+
+    // MAIN SERVER MODE: Start centralized SQLite + Express API + Frontend & listen on LAN (0.0.0.0)
     startBackend((port) => {
-      // 2. انتظر حتى يستجيب السيرفر وقاعدة البيانات عبر /api/health ثم افتح نافذة التطبيق مباشرة على صفحة تسجيل الدخول
       checkServerReady(`http://127.0.0.1:${port}/api/health`, () => {
         createWindow();
         if (mainWindow) {

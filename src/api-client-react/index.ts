@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { lanFetch } from "../lib/lan-client";
 
 let baseUrl = "";
 let tokenGetter: () => string | null = () => {
@@ -22,7 +23,7 @@ export async function apiRequest<T = any>(path: string, options: RequestInit = {
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  const res = await fetch(`${baseUrl}${path}`, {
+  const res = await lanFetch(`${baseUrl}${path}`, {
     ...options,
     headers,
   });

@@ -13,6 +13,7 @@ import {
   removePostgresTenantSnapshot,
 } from "./pg-persistence";
 import { runMultiBranchMigrations } from "./branch-migration";
+import { ensureLanTablesInitialized } from "./lan-schema";
 
 const moduleDir = typeof __dirname !== "undefined"
   ? __dirname
@@ -260,8 +261,8 @@ console.log(`[Database] Connected to SQLite database at: ${dbPath}`);
 let dbInstance!: DatabaseWrapper;
 
 function applySafePragmas(instance: DatabaseWrapper) {
-  instance.pragma("busy_timeout = 15000");
-  const targetMode = process.env.OMNIFLY_SQLITE_WAL === "1" ? "wal" : "truncate";
+  instance.pragma("busy_timeout = 30000");
+  const targetMode = process.env.OMNIFLY_SQLITE_WAL === "0" ? "truncate" : "wal";
   try {
     const modeRow = instance.prepare("PRAGMA journal_mode").get() as Record<string, any> | undefined;
     const currentMode = modeRow ? String(Object.values(modeRow)[0] || "").toLowerCase() : "";
@@ -521,6 +522,7 @@ export function getTenantDb(tenantId: number, forceIsolated = false): DatabaseWr
       ensureTravelBusBookingsColumns();
       ensureTravelVisasColumns();
       ensureTravelEmbassiesTable();
+      ensureLanTablesInitialized();
       fixTravelForeignKeys();
       ensureTravelHotelsColumns();
       ensureTravelVisasColumns();
@@ -5149,7 +5151,7 @@ export function syncCustomerAccounts(): void {
                            cust.customer_type === 'sub_customer' || 
                            (cust.office_id != null && Number(cust.office_id) > 0) || 
                            (cust.partner_office_id != null && Number(cust.partner_office_id) > 0) || 
-                           (cust.office_name && String(cust.office_name).trim() !== '' && !String(cust.office_name).includes('الرئيسي'));
+                           (cust.affiliation_type !== 'direct' && cust.office_name && String(cust.office_name).trim() !== '' && !String(cust.office_name).includes('الرئيسي'));
 
         if (isIndirect) {
           let officeAcc: string | null = null;
@@ -5808,11 +5810,14 @@ export function ensureTravelEmbassiesTable() {
         required_documents TEXT,
         visa_fees REAL DEFAULT 0,
         processing_days INTEGER DEFAULT 7,
+        account_code TEXT,
         active INTEGER DEFAULT 1,
         notes TEXT,
         created_at TEXT DEFAULT (datetime('now', 'localtime'))
       )
     `);
+
+    try { db.exec("ALTER TABLE travel_embassies ADD COLUMN account_code TEXT"); } catch {}
 
     // Ensure extra columns on partner offices as well
     try { db.exec("ALTER TABLE travel_partner_offices ADD COLUMN whatsapp_number TEXT"); } catch {}
@@ -6132,6 +6137,7 @@ function runDatabaseStartupInitialization() {
   ensureTravelBusBookingsColumns();
   ensureTravelVisasColumns();
   ensureTravelEmbassiesTable();
+  ensureLanTablesInitialized();
   runMultiBranchMigrations(masterDb);
   initHybridCoreTables(masterDb, getDbDir(), 1);
   ensureSyncMetadataAndTriggers(masterDb, 1, true);

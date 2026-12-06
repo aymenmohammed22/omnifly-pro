@@ -9,6 +9,7 @@ import { getSessionInfo, isLocalDesktopMode } from "./lib/sqlite";
 import { triggerDebouncedSync } from "./lib/sync-engine";
 import { getUploadsRootPath } from "./lib/db-paths";
 import { getPostgresPersistenceStatus } from "./lib/pg-persistence";
+import { lanIdempotencyAndSyncMiddleware } from "./lib/lan-network";
 
 const app: Express = express();
 
@@ -69,7 +70,8 @@ if (fs.existsSync(UPLOADS_ROOT) || (() => { try { fs.mkdirSync(UPLOADS_ROOT, { r
 
     if (isSensitiveFolder) {
       const authHeader = req.headers?.authorization;
-      const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      const queryToken = typeof req.query?.token === "string" ? req.query.token.trim() : "";
+      const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : queryToken;
       const session = bearerToken ? getSessionInfo(bearerToken) : undefined;
       if (!session) {
         res.status(401).json({ error: "غير مصرح بالوصول إلى هذا الملف" });
@@ -135,6 +137,7 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use("/api", lanIdempotencyAndSyncMiddleware);
 app.use("/api", router);
 
 // Error fallback for unmatched /api routes to prevent HTML response

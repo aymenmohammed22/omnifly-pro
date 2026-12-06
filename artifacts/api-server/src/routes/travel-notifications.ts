@@ -5,6 +5,7 @@ import { runWithTenant } from "../lib/tenant-context";
 import { logger } from "../lib/logger";
 import { getAuthUser } from "./auth";
 import { getBusinessDate } from "../lib/business-day";
+import { getUploadsRootPath } from "../lib/db-paths";
 import { acquireSchedulerLock, PROCESS_LOCK_OWNER_ID, releaseSchedulerLock } from "../lib/scheduler-lock";
 import { hasGranularPermission, isSuperAdminUser } from "../lib/branch-access";
 import { enrichPassengerWithLiveDates, formatRemainingDaysArabic, calcRemainingDays, calcDaysSpent } from "../lib/passenger-calculations";
@@ -50,8 +51,8 @@ export function getRequestOrigin(req: Request): string {
   return `${proto}://${host}`;
 }
 
-// Ensure public uploads directory for generated passenger PDFs
-const UPLOADS_DIR = path.resolve(process.cwd(), "public/uploads/passengers_pdfs");
+// Ensure central uploads directory for generated passenger PDFs
+const UPLOADS_DIR = path.join(getUploadsRootPath(), "passengers_pdfs");
 if (!fs.existsSync(UPLOADS_DIR)) {
   try {
     fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -6990,8 +6991,8 @@ router.post("/travel/whatsapp/4whatsapp/send-message", async (req: Request, res:
     const formattedRecipient = cleanRecipient.startsWith("+") ? cleanRecipient : `+${cleanRecipient}`;
     const directWebUrl = `https://web.whatsapp.com/send?phone=${cleanRecipient}&text=${encodeURIComponent(evaluatedMessage || "")}`;
 
-    // Ensure attachments directory exists and save file to disk if provided
-    const UPLOADS_ATTACH_DIR = path.resolve(process.cwd(), "public/uploads/whatsapp_attachments");
+    // Ensure attachments directory exists in central Main Server uploads root
+    const UPLOADS_ATTACH_DIR = path.join(getUploadsRootPath(), "whatsapp_attachments");
     if (!fs.existsSync(UPLOADS_ATTACH_DIR)) {
       try {
         fs.mkdirSync(UPLOADS_ATTACH_DIR, { recursive: true });

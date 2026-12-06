@@ -2,7 +2,7 @@ import { Router } from "express";
 import { db, syncCustomerAccounts, syncSupplierAccounts, createDoubleEntryJournal } from "../lib/sqlite";
 import { getAuthUser } from "./auth";
 import { archiveEntityToRecycleBin } from "./recycle-bin";
-import { requireGranularPermission } from "../lib/branch-access";
+import { requireGranularPermission, resolveWritableBranchId, handleBranchAccessError } from "../lib/branch-access";
 
 const router = Router();
 
@@ -89,6 +89,8 @@ router.get("/customers", (req, res) => {
       GROUP BY customer_id
     )
     SELECT c.*, c.created_at as createdAt,
+           b.name as branch_name,
+           b.code as branch_code,
            CASE 
              WHEN c.affiliation_type = 'agency' THEN 0 
              ELSE COALESCE(ot.orders_total, 0) + COALESCE(bt.bookings_total, 0)
@@ -96,6 +98,7 @@ router.get("/customers", (req, res) => {
            COALESCE(pt.passengers_count, 0) as passengersCount,
            COALESCE(bt.bookings_count, 0) as bookingsCount
     FROM customers c
+    LEFT JOIN branches b ON b.id = c.branch_id
     LEFT JOIN order_totals ot ON ot.customer_id = c.id
     LEFT JOIN booking_totals bt ON bt.customer_id = c.id
     LEFT JOIN passenger_totals pt ON pt.customer_id = c.id
@@ -135,7 +138,7 @@ router.post("/customers", (req, res) => {
     customer_number, name, name_en, phone, alternate_phone, email, address, nationality, country,
     dob, gender, national_id, passport_number, passport_issue_date, passport_expiry_date,
     employer, notes, customer_type,
-    affiliation_type, office_id, office_name, office_phone, account_code
+    affiliation_type, office_id, office_name, office_phone, account_code, branch_id
   } = req.body;
 
   if (!name) { res.status(400).json({ error: "اسم العميل مطلوب" }); return; }
@@ -146,6 +149,7 @@ router.post("/customers", (req, res) => {
   let finalAccountCode = account_code || null;
   let finalOfficeId = office_id ? Number(office_id) : null;
   let finalOfficeName = office_name || null;
+  let finalOfficePhone = office_phone || null;
 
   const isAgencyAffiliated = affType === 'agency' || 
                              affType === 'indirect' || 
@@ -153,7 +157,33 @@ router.post("/customers", (req, res) => {
                              customer_type === 'agent_customer' || 
                              customer_type === 'sub_customer' || 
                              (finalOfficeId != null && finalOfficeId > 0) || 
-                             (finalOfficeName && finalOfficeName.trim() !== '' && !finalOfficeName.includes('الرئيسي'));
+                             (affType !== 'direct' && finalOfficeName && finalOfficeName.trim() !== '' && !finalOfficeName.includes('الرئيسي'));
+
+  let resolvedBranchId: number | null = branch_id ? Number(branch_id) : null;
+  try {
+    if (!isAgencyAffiliated) {
+      let matchedBranch: any = null;
+      if (resolvedBranchId && Number.isInteger(resolvedBranchId) && resolvedBranchId > 0) {
+        matchedBranch = db.prepare("SELECT id, name, phone FROM branches WHERE id = ?").get(resolvedBranchId);
+      }
+      if (!matchedBranch && finalOfficeName && String(finalOfficeName).trim()) {
+        matchedBranch = db.prepare("SELECT id, name, phone FROM branches WHERE TRIM(name) = TRIM(?)").get(String(finalOfficeName).trim());
+      }
+      if (matchedBranch) {
+        resolvedBranchId = resolveWritableBranchId(db, user, matchedBranch.id);
+        finalOfficeName = matchedBranch.name;
+        if (!finalOfficePhone && matchedBranch.phone) finalOfficePhone = matchedBranch.phone;
+      } else {
+        resolvedBranchId = resolveWritableBranchId(db, user, resolvedBranchId);
+      }
+    } else {
+      resolvedBranchId = resolveWritableBranchId(db, user, resolvedBranchId);
+    }
+  } catch (branchErr: any) {
+    if (handleBranchAccessError(res, branchErr)) return;
+    res.status(400).json({ error: branchErr?.message || "الفرع المحدد غير صالح" });
+    return;
+  }
 
   if (isAgencyAffiliated) {
     if (finalOfficeId) {
@@ -206,8 +236,8 @@ router.post("/customers", (req, res) => {
       customer_number, name, name_en, phone, alternate_phone, email, address, nationality, country,
       dob, gender, national_id, passport_number, passport_issue_date, passport_expiry_date,
       employer, notes, customer_type,
-      affiliation_type, office_id, office_name, office_phone, account_code
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      affiliation_type, office_id, office_name, office_phone, account_code, branch_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const r = stmt.run(
@@ -215,7 +245,7 @@ router.post("/customers", (req, res) => {
     nationality || null, country || null, dob || null, gender || null, national_id || null,
     passport_number || null, passport_issue_date || null, passport_expiry_date || null,
     employer || null, notes || null, customer_type || 'individual',
-    affType, finalOfficeId, finalOfficeName, office_phone || null, finalAccountCode
+    affType, finalOfficeId, finalOfficeName, finalOfficePhone, finalAccountCode, resolvedBranchId
   );
 
   const insertedId = Number(r.lastInsertRowid);
@@ -228,7 +258,12 @@ router.post("/customers", (req, res) => {
       }
     } catch {}
   }
-  const cust = db.prepare("SELECT *, 0 as totalPurchases, created_at as createdAt FROM customers WHERE id=?").get(insertedId);
+  const cust = db.prepare(`
+    SELECT c.*, c.created_at as createdAt, b.name as branch_name, b.code as branch_code, 0 as totalPurchases
+    FROM customers c
+    LEFT JOIN branches b ON b.id = c.branch_id
+    WHERE c.id=?
+  `).get(insertedId);
   res.status(201).json(cust);
 });
 
@@ -241,13 +276,14 @@ router.put("/customers/:id", (req, res) => {
     customer_number, name, name_en, phone, alternate_phone, email, address, nationality, country,
     dob, gender, national_id, passport_number, passport_issue_date, passport_expiry_date,
     employer, notes, customer_type,
-    affiliation_type, office_id, office_name, office_phone, account_code
+    affiliation_type, office_id, office_name, office_phone, account_code, branch_id
   } = req.body;
 
   const affType = affiliation_type || 'direct';
   let finalAccountCode = account_code || null;
   let finalOfficeId = office_id ? Number(office_id) : null;
   let finalOfficeName = office_name || null;
+  let finalOfficePhone = office_phone || null;
 
   const isAgencyAffiliated = affType === 'agency' || 
                              affType === 'indirect' || 
@@ -255,7 +291,33 @@ router.put("/customers/:id", (req, res) => {
                              customer_type === 'agent_customer' || 
                              customer_type === 'sub_customer' || 
                              (finalOfficeId != null && finalOfficeId > 0) || 
-                             (finalOfficeName && finalOfficeName.trim() !== '' && !finalOfficeName.includes('الرئيسي'));
+                             (affType !== 'direct' && finalOfficeName && finalOfficeName.trim() !== '' && !finalOfficeName.includes('الرئيسي'));
+
+  let resolvedBranchId: number | null = branch_id ? Number(branch_id) : null;
+  try {
+    if (!isAgencyAffiliated) {
+      let matchedBranch: any = null;
+      if (resolvedBranchId && Number.isInteger(resolvedBranchId) && resolvedBranchId > 0) {
+        matchedBranch = db.prepare("SELECT id, name, phone FROM branches WHERE id = ?").get(resolvedBranchId);
+      }
+      if (!matchedBranch && finalOfficeName && String(finalOfficeName).trim()) {
+        matchedBranch = db.prepare("SELECT id, name, phone FROM branches WHERE TRIM(name) = TRIM(?)").get(String(finalOfficeName).trim());
+      }
+      if (matchedBranch) {
+        resolvedBranchId = resolveWritableBranchId(db, user, matchedBranch.id);
+        finalOfficeName = matchedBranch.name;
+        if (!finalOfficePhone && matchedBranch.phone) finalOfficePhone = matchedBranch.phone;
+      } else {
+        resolvedBranchId = resolveWritableBranchId(db, user, resolvedBranchId);
+      }
+    } else {
+      resolvedBranchId = resolveWritableBranchId(db, user, resolvedBranchId);
+    }
+  } catch (branchErr: any) {
+    if (handleBranchAccessError(res, branchErr)) return;
+    res.status(400).json({ error: branchErr?.message || "الفرع المحدد غير صالح" });
+    return;
+  }
 
   if (isAgencyAffiliated) {
     if (finalOfficeId) {
@@ -308,14 +370,14 @@ router.put("/customers/:id", (req, res) => {
       customer_number=?, name=?, name_en=?, phone=?, alternate_phone=?, email=?, address=?, nationality=?, country=?,
       dob=?, gender=?, national_id=?, passport_number=?, passport_issue_date=?, passport_expiry_date=?,
       employer=?, notes=?, customer_type=?,
-      affiliation_type=?, office_id=?, office_name=?, office_phone=?, account_code=?
+      affiliation_type=?, office_id=?, office_name=?, office_phone=?, account_code=?, branch_id=?
     WHERE id=?
   `).run(
     customer_number || null, name, name_en || null, phone || null, alternate_phone || null, email || null, address || null,
     nationality || null, country || null, dob || null, gender || null, national_id || null,
     passport_number || null, passport_issue_date || null, passport_expiry_date || null,
     employer || null, notes || null, customer_type || 'individual',
-    affType, finalOfficeId, finalOfficeName, office_phone || null, finalAccountCode,
+    affType, finalOfficeId, finalOfficeName, finalOfficePhone, finalAccountCode, resolvedBranchId,
     req.params.id
   );
 
@@ -328,7 +390,12 @@ router.put("/customers/:id", (req, res) => {
       }
     } catch {}
   }
-  const cust = db.prepare(`SELECT c.*, c.created_at as createdAt FROM customers c WHERE c.id=?`).get(req.params.id);
+  const cust = db.prepare(`
+    SELECT c.*, c.created_at as createdAt, b.name as branch_name, b.code as branch_code
+    FROM customers c
+    LEFT JOIN branches b ON b.id = c.branch_id
+    WHERE c.id=?
+  `).get(req.params.id);
   res.json(cust);
 });
 
@@ -515,13 +582,13 @@ export function getPartnerOfficeAccountCode(officeId: any): string {
 export function getCustomerAccountCode(customerId: any): string {
   if (!customerId) return "11200";
   try {
-    let cust = db.prepare("SELECT id, account_code, name, affiliation_type, office_id FROM customers WHERE id = ? OR name = ?").get(customerId, String(customerId)) as any;
+    let cust = db.prepare("SELECT id, account_code, name, affiliation_type, customer_type, office_id, office_name FROM customers WHERE id = ? OR name = ?").get(customerId, String(customerId)) as any;
     
     // If not found in customers, check if customerId is a passenger in travel_passengers
     if (!cust) {
       const pax = db.prepare("SELECT customer_id FROM travel_passengers WHERE id = ?").get(customerId) as any;
       if (pax && pax.customer_id) {
-        cust = db.prepare("SELECT id, account_code, name, affiliation_type, office_id FROM customers WHERE id = ?").get(pax.customer_id) as any;
+        cust = db.prepare("SELECT id, account_code, name, affiliation_type, customer_type, office_id, office_name FROM customers WHERE id = ?").get(pax.customer_id) as any;
       }
     }
 
@@ -535,7 +602,7 @@ export function getCustomerAccountCode(customerId: any): string {
                          cust.customer_type === 'sub_customer' || 
                          (cust.office_id != null && Number(cust.office_id) > 0) || 
                          (cust.partner_office_id != null && Number(cust.partner_office_id) > 0) || 
-                         (cust.office_name && String(cust.office_name).trim() !== '' && !String(cust.office_name).includes('الرئيسي'));
+                         (cust.affiliation_type !== 'direct' && cust.office_name && String(cust.office_name).trim() !== '' && !String(cust.office_name).includes('الرئيسي'));
 
       if (isIndirect) {
         const offId = cust.office_id || cust.partner_office_id;

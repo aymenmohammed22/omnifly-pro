@@ -1956,7 +1956,7 @@ router.get("/accounting/statement/:party_type/:party_id", (req, res) => {
         partyInfo.customer_type === 'sub_customer' || 
         partyInfo.office_id != null || 
         partyInfo.partner_office_id != null || 
-        (partyInfo.office_name && String(partyInfo.office_name).trim() !== '' && !String(partyInfo.office_name).includes('الرئيسي'))
+        (partyInfo.affiliation_type !== 'direct' && partyInfo.office_name && String(partyInfo.office_name).trim() !== '' && !String(partyInfo.office_name).includes('الرئيسي'))
       );
 
       if (isIndirect) {

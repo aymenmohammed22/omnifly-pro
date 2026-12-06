@@ -14,4 +14,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   printSilent: (printerName) => ipcRenderer.invoke('print-silent', printerName),
   getDeviceIdentity: () => ipcRenderer.invoke('get-device-identity'),
   checkOnline: (cloudUrl) => ipcRenderer.invoke('check-online', cloudUrl),
+  getLanClientConfig: () => ipcRenderer.invoke('get-lan-client-config'),
+  saveLanClientConfig: (cfg) => ipcRenderer.invoke('save-lan-client-config', cfg),
+  discoverLanServers: () => ipcRenderer.invoke('discover-lan-servers'),
 });

@@ -9,6 +9,7 @@ import { db } from "./sqlite";
 import { logger } from "./logger";
 import { getSystemAgencyProfile, type SystemAgencyProfile } from "./agency-profile";
 import { markPostgresDbDirty } from "./pg-persistence";
+import { getUploadsRootPath } from "./db-paths";
 
 const _canvasRequire = typeof require !== "undefined" ? require : createRequire(path.join(process.cwd(), "package.json"));
 let _canvasMod: typeof import("@napi-rs/canvas") | null = null;
@@ -31,9 +32,7 @@ const GlobalFonts = {
     getCanvasModule().GlobalFonts.registerFromPath(fontPath, name),
 };
 
-const UPLOADS_BASE = process.env.OMNIFLY_UPLOADS_DIR && process.env.OMNIFLY_UPLOADS_DIR.trim()
-  ? path.resolve(process.env.OMNIFLY_UPLOADS_DIR)
-  : path.resolve(process.env.APP_ROOT || process.cwd(), "public/uploads");
+const UPLOADS_BASE = getUploadsRootPath();
 const UPLOADS_DIR = path.join(UPLOADS_BASE, "passengers_pdfs");
 if (!fs.existsSync(UPLOADS_DIR)) {
   try {
@@ -2152,56 +2151,615 @@ export async function generateHotelVoucherPdf(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 5. VISA APPLICATION / ISSUANCE CERTIFICATE PDF
+// 5. OFFICIAL SAUDI ISSUED VISA PDF RENDERER (Matching Official e-Visa Reference Design)
 // ─────────────────────────────────────────────────────────────────────────────
+function drawCanvasLinearBarcode(
+  ctx: SKRSContext2D,
+  codeStr: string,
+  centerX: number,
+  topY: number,
+  width: number,
+  height: number
+) {
+  const clean = String(codeStr || "000000").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const bars: { w: number; dark: boolean }[] = [];
+  bars.push({ w: 2.5, dark: true }, { w: 1.5, dark: false }, { w: 2.5, dark: true });
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean.charCodeAt(i);
+    const pattern = [
+      ((ch >> 0) & 1) + 1,
+      ((ch >> 1) & 1) + 1,
+      ((ch >> 2) & 1) + 1,
+      ((ch >> 3) & 1) + 1,
+      ((ch >> 4) & 1) + 1,
+      ((ch >> 5) & 1) + 1,
+    ];
+    pattern.forEach((w, idx) => {
+      bars.push({ w: w * 1.8, dark: idx % 2 === 0 });
+    });
+  }
+  bars.push({ w: 2.5, dark: true }, { w: 1.5, dark: false }, { w: 2.5, dark: true });
+
+  const totalW = bars.reduce((acc, b) => acc + b.w, 0);
+  let curX = centerX - totalW / 2;
+  ctx.fillStyle = "#0F172A";
+  for (const b of bars) {
+    if (b.dark) {
+      ctx.fillRect(curX, topY, b.w, height);
+    }
+    curX += b.w;
+  }
+}
+
+function drawCanvasPurpleChevronStrip(
+  ctx: SKRSContext2D,
+  startX: number,
+  y: number,
+  endX: number
+) {
+  ctx.save();
+  ctx.fillStyle = "#8273A8";
+  const chevronW = 22;
+  const count = Math.floor((endX - startX) / chevronW);
+  for (let i = 0; i < count; i++) {
+    const cx = startX + i * chevronW;
+    ctx.beginPath();
+    ctx.moveTo(cx + 2, y + 2);
+    ctx.lineTo(cx + 7, y + 10);
+    ctx.lineTo(cx + 12, y + 2);
+    ctx.lineTo(cx + 16, y + 2);
+    ctx.lineTo(cx + 8, y + 14);
+    ctx.lineTo(cx + 5, y + 14);
+    ctx.lineTo(cx, y + 2);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawCanvasSaudiEmblem(
+  ctx: SKRSContext2D,
+  cx: number,
+  cy: number,
+  color = "#15803D"
+) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3.5;
+  ctx.lineCap = "round";
+
+  // Palm trunk
+  ctx.beginPath();
+  ctx.moveTo(cx - 3, cy + 12);
+  ctx.lineTo(cx - 1, cy - 14);
+  ctx.lineTo(cx + 1, cy - 14);
+  ctx.lineTo(cx + 3, cy + 12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Palm fronds
+  const angles = [-65, -45, -25, 0, 25, 45, 65];
+  for (const ang of angles) {
+    const rad = (ang * Math.PI) / 180;
+    const len = Math.abs(ang) === 65 ? 24 : Math.abs(ang) === 45 ? 30 : 34;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 14);
+    const ex = cx + Math.sin(rad) * len;
+    const ey = cy - 14 - Math.cos(rad) * len * 0.75;
+    ctx.quadraticCurveTo(cx + Math.sin(rad) * (len * 0.5), cy - 22, ex, ey);
+    ctx.stroke();
+  }
+
+  // Crossed curved swords
+  ctx.beginPath();
+  ctx.moveTo(cx - 26, cy + 30);
+  ctx.quadraticCurveTo(cx, cy + 20, cx + 26, cy + 12);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(cx + 26, cy + 30);
+  ctx.quadraticCurveTo(cx, cy + 20, cx - 26, cy + 12);
+  ctx.stroke();
+
+  // Hilts
+  ctx.beginPath();
+  ctx.arc(cx - 26, cy + 30, 3, 0, Math.PI * 2);
+  ctx.arc(cx + 26, cy + 30, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 export async function generateVisaCertificatePdf(
   data: any,
   hostBase?: string
 ): Promise<{ fileUrl: string; fileName: string; filePath: string }> {
-  const cleanName = sanitizeFileSegment(data.passenger_name || data.customer_name || "applicant", 32);
-  const cleanRef = sanitizeFileSegment(data.visa_code || data.application_number || `VSA-${data.id || Date.now()}`, 24);
-  const fileName = `معاملة_تأشيرة_${cleanName}_${cleanRef}.pdf`;
-  const docRef = `OMNI-VSA-${cleanRef}`;
+  ensureArabicFontsRegistered();
 
-  const rawStatus = String(data.status || "قيد المعالجة");
-  const isRejected = ["rejected", "مرفوضة"].includes(rawStatus);
-  const isReady = ["approved", "issued", "ready", "completed", "delivered", "جاهزة", "مؤشرة", "مسلمة للعميل"].includes(rawStatus);
-  const statusArMap: Record<string, string> = {
-    approved: "تمت الموافقة والاعتماد",
-    issued: "تأشيرة صادرة ومؤشرة",
-    ready: "جاهزة للاستلام",
-    completed: "مكتملة",
-    delivered: "مسلمة للعميل",
-    under_process: "قيد الإجراء والمعالجة",
-    rejected: "مرفوضة",
-  };
-  const statusDisplay = statusArMap[rawStatus] || rawStatus;
+  const agency: SystemAgencyProfile = getSystemAgencyProfile();
 
-  const saved = await renderTravelPdfDocument({
-    kind: "visa",
-    fileName,
-    titleAr: "وثيقة وإشعار معاملة التأشيرة",
-    titleEn: "Official Visa Processing & Issuance Notice",
-    heroTitle: `مقدم الطلب: ${data.passenger_name || data.customer_name || "المسافر الكريم"}`,
-    heroSubtitle: `دولة الوجهة: ${data.country || "---"}  |  رقم المعاملة: ${wrapLtrIsolate(data.application_number || data.visa_code || "---")}`,
-    statusLabel: statusDisplay,
-    statusTone: isRejected ? "danger" : isReady ? "success" : "warning",
-    docRef,
-    qrPayload: `VISA|${docRef}|${data.passenger_name || ""}|PASSPORT:${data.passport_no || ""}|VISA:${data.visa_code || ""}`,
-    fields: [
-      { labelAr: "اسم صاحب الطلب", labelEn: "Applicant Name", value: data.passenger_name || data.customer_name || "المسافر الكريم", icon: "user" },
-      { labelAr: "رقم جواز السفر", labelEn: "Passport Number", value: data.passport_no || "غير مسجل", icon: "passport", isLtr: true },
-      { labelAr: "الدولة الوجهة", labelEn: "Destination Country", value: data.country || "غير محددة", icon: "globe" },
-      { labelAr: "نوع وفئة التأشيرة", labelEn: "Visa Category", value: data.visa_type || "تأشيرة سفر", icon: "doc" },
-      { labelAr: "رقم المعاملة", labelEn: "Application Number", value: data.application_number || data.visa_code || "---", icon: "hash", isLtr: true },
-      { labelAr: "رقم التأشيرة الصادرة", labelEn: "Issued Visa Number", value: data.visa_code || "قيد الإصدار", icon: "ticket", isLtr: true },
-      { labelAr: "تاريخ التقديم", labelEn: "Submission Date", value: safeFormatDate(data.application_date), icon: "calendar", isLtr: true },
-      { labelAr: "تاريخ الصلاحية / الانتهاء", labelEn: "Expiry Date", value: safeFormatDate(data.expiry_date), icon: "exit", isLtr: true },
-      { labelAr: "حالة المعاملة", labelEn: "Processing Status", value: statusDisplay, icon: "status", highlight: isRejected ? "danger" : isReady ? "success" : "warning" },
-      { labelAr: "رسوم المعاملة", labelEn: "Visa Fees", value: `${Number(data.total_amount || 0).toLocaleString()} ${data.currency || "ريال"}`, icon: "money" },
-    ],
-    footerNote: "يرجى مطابقة بيانات الجواز والتأشيرة قبل موعد السفر والتأكد من الصلاحية",
+  // Try to enrich from database if visa ID is available
+  let vRow: any = null;
+  if (data?.id) {
+    try {
+      vRow = db.prepare(`
+        SELECT v.*,
+               c.name as customer_name, c.phone as customer_phone, c.nationality as customer_nationality, c.country as customer_country,
+               p.name_ar as passenger_name_ar, p.name_en as passenger_name_en, p.phone as passenger_phone, p.passport_number, p.nationality as passenger_nationality, p.dob as passenger_dob, p.gender as passenger_gender,
+               po.name as supplier_office_official_name,
+               emb.name as embassy_name, emb.country as embassy_country
+        FROM travel_visas v
+        LEFT JOIN customers c ON c.id = v.customer_id
+        LEFT JOIN travel_passengers p ON p.id = v.passenger_id
+        LEFT JOIN travel_partner_offices po ON po.id = v.supplier_office_id
+        LEFT JOIN travel_embassies emb ON emb.id = v.embassy_id
+        WHERE v.id = ?
+      `).get(data.id);
+    } catch {}
+  }
+
+  const issuedVisaNo = String(
+    vRow?.issued_visa_number ||
+    data.issued_visa_number ||
+    data.visa_code ||
+    data.visa_number ||
+    `VSA-${data.id || Date.now().toString().slice(-6)}`
+  ).trim();
+
+  const applicationNo = String(
+    vRow?.application_number ||
+    data.application_number ||
+    data.service_voucher_no ||
+    data.visa_number ||
+    `APP-${data.id || Date.now().toString().slice(-6)}`
+  ).trim();
+
+  const cleanName = sanitizeFileSegment(
+    vRow?.passenger_name_ar ||
+    vRow?.passenger_name_en ||
+    data.passenger_name_ar ||
+    data.passenger_name ||
+    data.customer_name ||
+    "applicant",
+    32
+  );
+  const cleanRef = sanitizeFileSegment(issuedVisaNo || applicationNo, 24);
+  const fileName = `تأشيرة_صادرة_${cleanName}_${cleanRef}.pdf`;
+
+  const validFrom = safeFormatDate(vRow?.issue_date || vRow?.application_date || data.issue_date || data.application_date || new Date().toISOString().slice(0, 10));
+  const validUntil = vRow?.expiry_date || data.expiry_date ? safeFormatDate(vRow?.expiry_date || data.expiry_date) : "";
+  const durationNum = Number(vRow?.duration_days || data.duration_days || 90);
+  const passportNo = String(vRow?.passport_number || data.passport_number || data.passport_no || "---").trim().toUpperCase();
+
+  const placeOfIssue = String(
+    vRow?.embassy_name ||
+    data.embassy_name ||
+    data.embassy_entity ||
+    "Saudi Digital Embassy - السفارة السعودية الرقمية"
+  ).trim();
+
+  const paxNameAr = String(vRow?.passenger_name_ar || data.passenger_name_ar || data.passenger_name || data.customer_name || "المسافر الكريم").trim();
+  const paxNameEn = String(vRow?.passenger_name_en || data.passenger_name_en || "").trim();
+  const paxDisplayName = paxNameEn && paxNameAr && paxNameEn !== paxNameAr
+    ? `${paxNameAr} / ${paxNameEn}`
+    : (paxNameAr || paxNameEn);
+
+  const rawDob = vRow?.passenger_dob || data.passenger_dob || data.dob || "";
+  const birthDateDisplay = safeFormatDate(rawDob);
+
+  const rawNat = String(vRow?.passenger_nationality || data.passenger_nationality || data.nationality || "اليمن").trim();
+  const natDisplay = rawNat.includes("يمن") || rawNat.toLowerCase().includes("yemen")
+    ? "اليمن - Yemen"
+    : rawNat.includes("سعود") || rawNat.toLowerCase().includes("saudi")
+    ? "السعودية - Saudi Arabia"
+    : rawNat.includes("مصر") || rawNat.toLowerCase().includes("egypt")
+    ? "مصر - Egypt"
+    : rawNat;
+
+  const rawVisaType = String(vRow?.visa_type || data.visa_type || "عمرة").replace(/^\d+\s*[-–.]\s*/, "").trim();
+  const isUmrah = rawVisaType.includes("عمرة") || rawVisaType.toLowerCase().includes("umrah");
+  const visaTypeDisplay = isUmrah
+    ? "عمرة - Umrah"
+    : rawVisaType.includes("سياح") || rawVisaType.toLowerCase().includes("tour")
+    ? "سياحة - Tourism"
+    : rawVisaType.includes("زيارة") || rawVisaType.toLowerCase().includes("visit")
+    ? "زيارة - Visit"
+    : rawVisaType;
+
+  const operatorLabelEn = isUmrah ? "Umrah Operator" : "Delegated Office";
+  const operatorLabelAr = isUmrah ? "مكتب العمرة" : "المكتب المفوض";
+  const operatorName = String(
+    vRow?.supplier_office_official_name ||
+    vRow?.supplier_office_name ||
+    data.supplier_office_name ||
+    agency.businessName ||
+    "المكتب المعتمد"
+  ).trim();
+
+  const externalAgentName = agency.businessName || "Authorized Travel Agency";
+
+  // Create High-Resolution A4 Canvas (1190 x 1684)
+  const W = 1190;
+  const H = 1684;
+  const canvas = createCanvas(W, H);
+  const ctx = canvas.getContext("2d");
+
+  // 1. Pristine White Background (No yellow colors!)
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(0, 0, W, H);
+
+  const leftMargin = 70;
+  const rightMargin = 1120;
+  const contentWidth = rightMargin - leftMargin;
+
+  // 2. Top Header (y: 50..140)
+  // Left: Official KSA VISA Logo Box
+  drawRoundedRect(ctx, leftMargin, 56, 52, 52, 12);
+  ctx.fillStyle = "#15803D";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(leftMargin + 14, 82);
+  ctx.lineTo(leftMargin + 24, 92);
+  ctx.lineTo(leftMargin + 38, 72);
+  ctx.strokeStyle = "#FFFFFF";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(leftMargin + 38, 92, 3, 0, Math.PI * 2);
+  ctx.fillStyle = "#EAB308";
+  ctx.fill();
+
+  ctx.fillStyle = "#0F172A";
+  ctx.font = "bold 26px NotoSansBold, sans-serif";
+  ctx.textAlign = "left";
+  ctx.direction = "ltr";
+  ctx.fillText("KSA VISA", leftMargin + 64, 86);
+
+  ctx.fillStyle = "#64748B";
+  ctx.font = "bold 13px NotoKufiBold, sans-serif";
+  ctx.textAlign = "left";
+  ctx.direction = "ltr";
+  ctx.fillText("التأشيرة السعودية", leftMargin + 64, 104);
+
+  // Right: Saudi National Emblem & Authority Calligraphy
+  drawCanvasSaudiEmblem(ctx, rightMargin - 28, 80, "#15803D");
+
+  ctx.fillStyle = "#1E293B";
+  ctx.font = "bold 24px NotoKufiBold, sans-serif";
+  ctx.textAlign = "right";
+  ctx.direction = "rtl";
+  ctx.fillText("المملكة العربية السعودية", rightMargin - 66, 80);
+
+  ctx.fillStyle = "#475569";
+  ctx.font = "bold 12px NotoSansBold, sans-serif";
+  ctx.textAlign = "right";
+  ctx.direction = "ltr";
+  ctx.fillText("KINGDOM OF SAUDI ARABIA", rightMargin - 66, 102);
+
+  // Header Divider Line
+  ctx.beginPath();
+  ctx.moveTo(leftMargin, 134);
+  ctx.lineTo(rightMargin, 134);
+  ctx.strokeStyle = "#CBD5E1";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // 3. Top Summary Table (Exact 3 rows matching official reference image)
+  // Valid From | Duration of Stay | Passport No.
+  const topRows = [
+    { en: "Valid From", val: validFrom + (validUntil ? ` (— ${validUntil})` : ""), ar: "صالحة اعتبارا من", isMono: false },
+    { en: "Duration of Stay", val: `${durationNum} Days - ${durationNum} يوم`, ar: "مدة الإقامة", isMono: false },
+    { en: "Passport No.", val: passportNo, ar: "رقم جواز السفر", isMono: true },
+  ];
+
+  let curY = 144;
+  const topRowH = 46;
+  for (const row of topRows) {
+    // English label (Left)
+    ctx.fillStyle = "#334155";
+    ctx.font = "bold 15px NotoSansBold, sans-serif";
+    ctx.textAlign = "left";
+    ctx.direction = "ltr";
+    ctx.fillText(row.en, leftMargin + 8, curY + 28);
+
+    // Value (Center)
+    ctx.fillStyle = "#0F172A";
+    ctx.font = row.isMono ? "bold 18px Courier, monospace" : "bold 17px NotoSansBold, NotoKufiBold, sans-serif";
+    ctx.textAlign = "center";
+    ctx.direction = "ltr";
+    ctx.fillText(row.val, W / 2, curY + 28);
+
+    // Arabic label (Right)
+    ctx.fillStyle = "#1E293B";
+    ctx.font = "bold 16px NotoKufiBold, sans-serif";
+    ctx.textAlign = "right";
+    ctx.direction = "rtl";
+    ctx.fillText(row.ar, rightMargin - 8, curY + 28);
+
+    curY += topRowH;
+    ctx.beginPath();
+    ctx.moveTo(leftMargin, curY);
+    ctx.lineTo(rightMargin, curY);
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // 4. Purple Chevron Strip 1
+  curY += 8;
+  drawCanvasPurpleChevronStrip(ctx, leftMargin, curY, rightMargin);
+  curY += 20;
+
+  // 5. Main Visa Details Table (Exact 7 rows matching official reference image)
+  const mainRows = [
+    { en: "Place of issue", val: placeOfIssue, ar: "مصدر التأشيرة", isMono: false },
+    { en: "Name", val: paxDisplayName, ar: "الاسم", isMono: false },
+    { en: "Birth Date", val: birthDateDisplay, ar: "تاريخ الميلاد", isMono: true },
+    { en: "Nationality", val: natDisplay, ar: "الجنسية", isMono: false },
+    { en: "Type Of Visa", val: visaTypeDisplay, ar: "نوع التأشيرة", isMono: false },
+    { en: operatorLabelEn, val: operatorName, ar: operatorLabelAr, isMono: false },
+    { en: "External Agent", val: externalAgentName, ar: "الوكيل الخارجي", isMono: false },
+  ];
+
+  const mainRowH = 50;
+  for (const row of mainRows) {
+    // English label (Left)
+    ctx.fillStyle = "#334155";
+    ctx.font = "bold 15px NotoSansBold, sans-serif";
+    ctx.textAlign = "left";
+    ctx.direction = "ltr";
+    ctx.fillText(row.en, leftMargin + 8, curY + 30);
+
+    // Value (Center)
+    ctx.fillStyle = "#0F172A";
+    ctx.font = row.isMono ? "bold 17px Courier, monospace" : "bold 16px NotoSansBold, NotoKufiBold, sans-serif";
+    ctx.textAlign = "center";
+    ctx.direction = "ltr";
+    drawFittedText(ctx, row.val, W / 2, curY + 30, contentWidth * 0.52, 16, 12, true, "center", "ltr");
+
+    // Arabic label (Right)
+    ctx.fillStyle = "#1E293B";
+    ctx.font = "bold 16px NotoKufiBold, sans-serif";
+    ctx.textAlign = "right";
+    ctx.direction = "rtl";
+    ctx.fillText(row.ar, rightMargin - 8, curY + 30);
+
+    curY += mainRowH;
+    ctx.beginPath();
+    ctx.moveTo(leftMargin, curY);
+    ctx.lineTo(rightMargin, curY);
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // 6. Dual Linear Barcodes Section
+  curY += 12;
+
+  // Row 1: Visa No.
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 16px NotoSansBold, sans-serif";
+  ctx.textAlign = "left";
+  ctx.direction = "ltr";
+  ctx.fillText("Visa No.", leftMargin + 8, curY + 40);
+
+  drawCanvasLinearBarcode(ctx, issuedVisaNo, W / 2, curY + 12, 280, 42);
+
+  ctx.fillStyle = "#0F172A";
+  ctx.font = "bold 15px Courier, monospace";
+  ctx.textAlign = "center";
+  ctx.direction = "ltr";
+  ctx.fillText(issuedVisaNo, W / 2, curY + 70);
+
+  ctx.fillStyle = "#1E293B";
+  ctx.font = "bold 17px NotoKufiBold, sans-serif";
+  ctx.textAlign = "right";
+  ctx.direction = "rtl";
+  ctx.fillText("رقم التأشيرة", rightMargin - 8, curY + 40);
+
+  curY += 86;
+
+  // Row 2: Application No.
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 16px NotoSansBold, sans-serif";
+  ctx.textAlign = "left";
+  ctx.direction = "ltr";
+  ctx.fillText("Application No.", leftMargin + 8, curY + 40);
+
+  drawCanvasLinearBarcode(ctx, applicationNo, W / 2, curY + 12, 280, 42);
+
+  ctx.fillStyle = "#0F172A";
+  ctx.font = "bold 15px Courier, monospace";
+  ctx.textAlign = "center";
+  ctx.direction = "ltr";
+  ctx.fillText(applicationNo, W / 2, curY + 70);
+
+  ctx.fillStyle = "#1E293B";
+  ctx.font = "bold 17px NotoKufiBold, sans-serif";
+  ctx.textAlign = "right";
+  ctx.direction = "rtl";
+  ctx.fillText("رقم الطلب", rightMargin - 8, curY + 40);
+
+  curY += 84;
+
+  ctx.beginPath();
+  ctx.moveTo(leftMargin, curY);
+  ctx.lineTo(rightMargin, curY);
+  ctx.strokeStyle = "#CBD5E1";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // 7. Bilingual Restrictions & Warning Box
+  curY += 24;
+
+  // Red text: Hajj restriction
+  ctx.fillStyle = "#B91C1C";
+  ctx.font = "bold 15px NotoKufiBold, sans-serif";
+  ctx.textAlign = "center";
+  ctx.direction = "rtl";
+  ctx.fillText(
+    "غير مصرح بالحج أو الدخول إلى المملكة العربية السعودية أو البقاء فيها خلال المدة ( من 01 ذي القعدة إلى 14 ذي الحجة )",
+    W / 2,
+    curY
+  );
+
+  curY += 22;
+  ctx.fillStyle = "#B91C1C";
+  ctx.font = "bold 13px NotoSansBold, sans-serif";
+  ctx.textAlign = "center";
+  ctx.direction = "ltr";
+  ctx.fillText(
+    "Not permitted for Hajj or to enter or stay in the Kingdom of Saudi Arabia during the period ( from 01 Dhu al-Qi'dah to 14 Dhu al-Hijjah )",
+    W / 2,
+    curY
+  );
+
+  curY += 26;
+
+  // Dark text: Umrah permit
+  ctx.fillStyle = "#1E293B";
+  ctx.font = "bold 14px NotoKufiBold, sans-serif";
+  ctx.textAlign = "center";
+  ctx.direction = "rtl";
+  ctx.fillText(
+    "بعد الدخول الأول يتطلب الحصول على تصريح عمرة مسبق وباقة عمرة مؤكدة من وزارة الحج والعمرة",
+    W / 2,
+    curY
+  );
+
+  curY += 22;
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 12px NotoSansBold, sans-serif";
+  ctx.textAlign = "center";
+  ctx.direction = "ltr";
+  ctx.fillText(
+    "After the first entry, it is required to obtain a prior Umrah permit and a confirmed Umrah package from the Ministry of Hajj and Umrah",
+    W / 2,
+    curY
+  );
+
+  // 8. Purple Chevron Strip 2
+  curY += 26;
+  drawCanvasPurpleChevronStrip(ctx, leftMargin, curY, rightMargin);
+  curY += 24;
+
+  // 9. Footer Verification QR Codes & Agency Info
+  const qrPayloadLeft = `VISA:${issuedVisaNo}|APP:${applicationNo}|PPT:${passportNo}|AGENCY:${agency.businessName}`;
+  const qrPayloadRight = JSON.stringify({
+    visaNo: issuedVisaNo,
+    appNo: applicationNo,
+    passport: passportNo,
+    agency: agency.businessName,
+    validFrom,
   });
 
-  return { ...saved, fileUrl: hostBase ? `${hostBase}${saved.fileUrl}` : saved.fileUrl };
+  try {
+    const [qrBufLeft, qrBufRight] = await Promise.all([
+      QRCode.toBuffer(qrPayloadLeft, { width: 130, margin: 1, color: { dark: "#0F172A", light: "#FFFFFF" } }),
+      QRCode.toBuffer(qrPayloadRight, { width: 130, margin: 1, color: { dark: "#0F172A", light: "#FFFFFF" } }),
+    ]);
+    const [qrImgLeft, qrImgRight] = await Promise.all([
+      loadImage(qrBufLeft),
+      loadImage(qrBufRight),
+    ]);
+
+    // Left QR
+    ctx.drawImage(qrImgLeft, leftMargin + 8, curY, 130, 130);
+    // Right QR
+    ctx.drawImage(qrImgRight, rightMargin - 138, curY, 130, 130);
+  } catch (err) {
+    logger.warn({ err }, "Could not render issued visa QR codes");
+  }
+
+  // Center Agency Info
+  ctx.fillStyle = "#0F172A";
+  ctx.font = "bold 18px NotoKufiBold, sans-serif";
+  ctx.textAlign = "center";
+  ctx.direction = "rtl";
+  ctx.fillText(agency.businessName || "وكالة أومني فلاي للسفريات والسياحة", W / 2, curY + 45);
+
+  ctx.fillStyle = "#334155";
+  ctx.font = "bold 14px NotoSansBold, sans-serif";
+  ctx.textAlign = "center";
+  ctx.direction = "ltr";
+  ctx.fillText("AUTHORIZED TRAVEL AGENCY & VISA SERVICES", W / 2, curY + 70);
+
+  const contactBits: string[] = [];
+  if (agency.address) contactBits.push(agency.address);
+  if (agency.allPhones.length > 0) contactBits.push(agency.allPhones.join(" • "));
+  if (contactBits.length > 0) {
+    ctx.fillStyle = "#64748B";
+    ctx.font = "bold 12px NotoKufi, NotoSans, monospace";
+    ctx.textAlign = "center";
+    ctx.direction = "ltr";
+    ctx.fillText(contactBits.join("  —  "), W / 2, curY + 95);
+  }
+
+  curY += 144;
+
+  // 10. Machine Readable Zone (MRZ 2 Lines)
+  ctx.beginPath();
+  ctx.setLineDash([4, 4]);
+  ctx.moveTo(leftMargin, curY);
+  ctx.lineTo(rightMargin, curY);
+  ctx.strokeStyle = "#CBD5E1";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  curY += 26;
+
+  const sanitizeMrz = (str: string) =>
+    String(str || "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9\s]/g, "")
+      .trim()
+      .replace(/\s+/g, "<");
+  const mrzNamePart = sanitizeMrz(paxNameEn || paxNameAr || "TRAVELER") || "TRAVELER";
+  const mrzLine1 = `V<SAU${mrzNamePart}`.padEnd(44, "<").slice(0, 44);
+  const mrzPass = (passportNo.replace(/[^A-Z0-9]/g, "") || "00000000").padEnd(9, "<").slice(0, 9);
+  const dobParts = (rawDob || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const mrzDob = dobParts ? `${dobParts[1].slice(2)}${dobParts[2]}${dobParts[3]}` : "000101";
+  const expParts = (vRow?.expiry_date || data.expiry_date || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const mrzExp = expParts ? `${expParts[1].slice(2)}${expParts[2]}${expParts[3]}` : "261231";
+  const mrzSex = vRow?.passenger_gender === "F" || data.passenger_gender === "F" ? "F" : "M";
+  const mrzLine2 = `${mrzPass}0SAU${mrzDob}0${mrzSex}${mrzExp}0${issuedVisaNo.replace(/[^A-Z0-9]/g, "").slice(-6)}`.padEnd(44, "<").slice(0, 44);
+
+  ctx.fillStyle = "#0F172A";
+  ctx.font = "bold 16px Courier, monospace";
+  ctx.textAlign = "center";
+  ctx.direction = "ltr";
+  ctx.fillText(mrzLine1, W / 2, curY);
+
+  curY += 24;
+  ctx.fillText(mrzLine2, W / 2, curY);
+
+  // 11. Save as Crisp Standard A4 PDF via pdf-lib
+  const pngBuffer = canvas.toBuffer("image/png");
+  const pdfDoc = await PDFDocument.create();
+  const pngImage = await pdfDoc.embedPng(pngBuffer);
+  const page = pdfDoc.addPage([595.28, 841.89]);
+  page.drawImage(pngImage, {
+    x: 0,
+    y: 0,
+    width: 595.28,
+    height: 841.89,
+  });
+
+  const pdfBytes = await pdfDoc.save();
+  const filePath = path.join(UPLOADS_DIR, fileName);
+  fs.writeFileSync(filePath, Buffer.from(pdfBytes));
+  markPostgresDbDirty("master", 1000);
+
+  const relativeUrl = `/uploads/passengers_pdfs/${encodeURIComponent(fileName)}`;
+  return {
+    fileUrl: hostBase ? `${hostBase}${relativeUrl}` : relativeUrl,
+    fileName,
+    filePath,
+  };
 }

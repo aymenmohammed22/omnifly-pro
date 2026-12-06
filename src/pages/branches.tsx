@@ -80,6 +80,10 @@ export default function BranchesPage() {
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["branches"] });
+      qc.invalidateQueries({ queryKey: ["branches-list"] });
+      qc.invalidateQueries({ queryKey: ["branches-list-all"] });
+      qc.invalidateQueries({ queryKey: ["branches-central-overview"] });
+      qc.invalidateQueries({ queryKey: ["branches-list-for-safes"] });
       setBranchCode("");
       setBranchName("");
       setBranchAddress("");
@@ -94,6 +98,10 @@ export default function BranchesPage() {
       apiPatch(`/api/branches/${id}/status`, { active }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["branches"] });
+      qc.invalidateQueries({ queryKey: ["branches-list"] });
+      qc.invalidateQueries({ queryKey: ["branches-list-all"] });
+      qc.invalidateQueries({ queryKey: ["branches-central-overview"] });
+      qc.invalidateQueries({ queryKey: ["branches-list-for-safes"] });
       toast({ title: "تم تحديث حالة الفرع" });
     },
     onError: (e: any) => toast({ variant: "destructive", title: "تعذر تحديث الحالة", description: e.message }),
@@ -103,6 +111,10 @@ export default function BranchesPage() {
     mutationFn: (id: number) => apiDel(`/api/branches/${id}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["branches"] });
+      qc.invalidateQueries({ queryKey: ["branches-list"] });
+      qc.invalidateQueries({ queryKey: ["branches-list-all"] });
+      qc.invalidateQueries({ queryKey: ["branches-central-overview"] });
+      qc.invalidateQueries({ queryKey: ["branches-list-for-safes"] });
       setPendingDelete(null);
       toast({ title: "تم حذف الفرع بنجاح" });
     },

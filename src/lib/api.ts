@@ -1,3 +1,5 @@
+import { lanFetch } from "./lan-client";
+
 function getAuthToken(): string {
   if (typeof window === "undefined") return "";
   return sessionStorage.getItem("pos_token") || localStorage.getItem("pos_token") || "";
@@ -5,7 +7,7 @@ function getAuthToken(): string {
 
 export function fetchAuth(url: string, opts: RequestInit = {}) {
   const token = getAuthToken();
-  return fetch(url, {
+  return lanFetch(url, {
     ...opts,
     headers: {
       "Content-Type": "application/json",

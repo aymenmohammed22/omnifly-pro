@@ -82,6 +82,10 @@ const BranchWebsitePage = lazyWithRetry(routeLoaders.branchWebsite);
 const SyncCenterPage = lazyWithRetry(routeLoaders.syncCenter);
 const RecycleBinPage = lazyWithRetry(routeLoaders.recycleBin);
 const WhatsAppChatPage = lazyWithRetry(routeLoaders.whatsappChat);
+const TravelEmbassiesPage = lazyWithRetry(routeLoaders.travelEmbassies);
+const MainServerSettingsPage = lazyWithRetry(routeLoaders.mainServerSettings);
+const DeviceManagementPage = lazyWithRetry(routeLoaders.deviceManagement);
+const ClientPortalAppPage = lazyWithRetry(routeLoaders.clientPortalApp);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -155,6 +159,7 @@ function Router() {
       </Route>
 
       <Route path="/login" component={Login} />
+      <Route path="/client" component={ClientPortalAppPage} />
       <Route path="/travel-dashboard">
         <ProtectedRoute requireAdmin><TravelDashboardPage /></ProtectedRoute>
       </Route>
@@ -572,6 +577,18 @@ function Router() {
       <Route path="/travel/recycle-bin">
         <ProtectedRoute requireAdmin><RecycleBinPage /></ProtectedRoute>
       </Route>
+      <Route path="/travel-embassies">
+        <ProtectedRoute requireAdmin><TravelEmbassiesPage /></ProtectedRoute>
+      </Route>
+      <Route path="/travel/embassies">
+        <ProtectedRoute requireAdmin><TravelEmbassiesPage /></ProtectedRoute>
+      </Route>
+      <Route path="/main-server-settings">
+        <ProtectedRoute requireAdmin><MainServerSettingsPage /></ProtectedRoute>
+      </Route>
+      <Route path="/device-management">
+        <ProtectedRoute requireAdmin><DeviceManagementPage /></ProtectedRoute>
+      </Route>
       <Route path="/system-guide">
         <ProtectedRoute><SystemGuidePage /></ProtectedRoute>
       </Route>
@@ -594,6 +611,7 @@ function Router() {
 
 import { LicenseExpiryBanner } from "@/components/LicenseExpiryBanner";
 import { CloudSyncDisconnectModal } from "@/components/CloudSyncDisconnectModal";
+import { LanClientMonitor } from "@/components/LanClientMonitor";
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -678,6 +696,7 @@ function App() {
             <AuthProvider>
               <LicenseExpiryBanner />
               <CloudSyncDisconnectModal />
+              <LanClientMonitor />
               <Router />
             </AuthProvider>
           </WouterRouter>

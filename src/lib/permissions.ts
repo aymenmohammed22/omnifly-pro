@@ -366,6 +366,8 @@ const ROUTE_MODULE_RULES: Array<{ prefixes: string[]; moduleId: string }> = [
       "/recycle-bin",
       "/travel/recycle-bin",
       "/settings",
+      "/main-server-settings",
+      "/device-management",
       "/tables",
       "/shifts"
     ],
@@ -445,7 +447,7 @@ const GRANULAR_PATH_RULES: Array<{ prefixes: string[]; anyPerms: string[] }> = [
   { prefixes: ["/users"], anyPerms: ["perm_admin_users"] },
   { prefixes: ["/audit"], anyPerms: ["perm_audit", "perm_admin_users"] },
   { prefixes: ["/backup-restore", "/backup", "/system-backup"], anyPerms: ["perm_admin_backup"] },
-  { prefixes: ["/settings", "/currencies", "/branches", "/document-print-settings", "/print-log", "/recycle-bin", "/travel/recycle-bin", "/sync-center", "/cloud-sync", "/tables", "/shifts"], anyPerms: ["perm_admin_settings"] },
+  { prefixes: ["/settings", "/main-server-settings", "/device-management", "/currencies", "/branches", "/document-print-settings", "/print-log", "/recycle-bin", "/travel/recycle-bin", "/sync-center", "/cloud-sync", "/tables", "/shifts"], anyPerms: ["perm_admin_settings"] },
 ];
 
 export function isQueryRoutePermitted(user: User | null | undefined, fullPath: string): boolean {
@@ -487,7 +489,7 @@ export function isQueryRoutePermitted(user: User | null | undefined, fullPath: s
 export function isPathAllowedForUser(user: User | null | undefined, pathname: string): boolean {
   if (!user) return false;
   const cleanPath = (pathname || "/").split("?")[0] || "/";
-  if (cleanPath === "/login" || cleanPath.startsWith("/portal") || cleanPath.startsWith("/site/") || cleanPath === "/online" || cleanPath === "/booking" || cleanPath === "/website") {
+  if (cleanPath === "/login" || cleanPath === "/client" || cleanPath.startsWith("/portal") || cleanPath.startsWith("/site/") || cleanPath === "/online" || cleanPath === "/booking" || cleanPath === "/website") {
     return true;
   }
 

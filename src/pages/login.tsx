@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { AppLogo, AppIcon } from "@/components/AppLogo";
 import { getDefaultLandingRoute } from "@/lib/permissions";
+import { getStoredLanClientConfig, isRunningAsLanClient } from "@/lib/lan-client";
 
 export default function Login() {
   const [, setLocation] = useLocation();
@@ -684,6 +685,29 @@ export default function Login() {
              <h2 className="text-2xl font-black text-[#0f172a] mb-1">OmniFly Pro</h2>
              <p className="text-xs font-bold text-blue-700 text-center">نظام إدارة الطيران والسياحة المتكامل</p>
           </div>
+
+          {isRunningAsLanClient() && (() => {
+            const lanCfg = getStoredLanClientConfig();
+            return (
+              <div className="mb-4 rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 flex items-center justify-between gap-2 text-[11px]">
+                <div className="min-w-0">
+                  <div className="font-black text-emerald-900 truncate">
+                    متصل بالخادم الرئيسي: {lanCfg?.serverName || "OmniFly Pro Server"}
+                  </div>
+                  <div className="font-mono text-emerald-700 truncate" dir="ltr">
+                    {lanCfg?.deviceId || "LAN Client"} • {lanCfg?.serverUrl || window.location.origin}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLocation("/client")}
+                  className="shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-2.5 py-1 rounded-lg"
+                >
+                  حالة الشبكة
+                </button>
+              </div>
+            );
+          })()}
 
           <div className="mb-6 text-center">
             <h3 className="text-2xl font-black text-slate-800 mb-1">تسجيل الدخول</h3>

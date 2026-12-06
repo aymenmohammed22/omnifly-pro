@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import multer from "multer";
 import { getAuthUser } from "./auth";
 import { db, getActiveDatabasePath, createDatabaseInstance, resetEntireDatabase } from "../lib/sqlite";
+import { getUploadsRootPath } from "../lib/db-paths";
 import { hasGranularPermission, isSuperAdminUser } from "../lib/branch-access";
 import { acquireSchedulerLock, PROCESS_LOCK_OWNER_ID, releaseSchedulerLock } from "../lib/scheduler-lock";
 import {
@@ -500,14 +501,14 @@ export function performBackup(reason: string = "manual"): { success: boolean; pa
 
   // Also backup all system uploads, images, documents, passports, and attachments to guarantee 100% comprehensive preservation
   try {
-    const uploadsSrc = path.resolve(process.cwd(), "public/uploads");
+    const uploadsSrc = getUploadsRootPath();
     if (fs.existsSync(uploadsSrc)) {
       const uploadsDest = backupFilePath + ".uploads";
       fs.mkdirSync(uploadsDest, { recursive: true });
       copyRecursiveSync(uploadsSrc, uploadsDest);
     }
   } catch (e) {
-    console.error("Failed to backup public/uploads directory:", e);
+    console.error("Failed to backup central uploads directory:", e);
   }
 
   // Prune older backups if exceeding max limit
@@ -1277,6 +1278,21 @@ router.post(["/system/restore", "/system/backup/confirm-restore"], upload.single
       return res.status(404).json({ error: "ملف قاعدة البيانات المصدر غير موجود" });
     }
 
+    // Verify integrity of incoming SQLite backup BEFORE closing/overwriting central DB
+    let checkDb: any = null;
+    try {
+      checkDb = createDatabaseInstance(sourcePath);
+      const checkRows = checkDb.pragma("integrity_check");
+      const ok = Array.isArray(checkRows) && checkRows.some((r: any) => Object.values(r).includes("ok"));
+      if (!ok) {
+        return res.status(400).json({ error: "فشل فحص سلامة ملف النسخة الاحتياطية (SQLite integrity_check failed)" });
+      }
+    } catch (verifyErr: any) {
+      return res.status(400).json({ error: `ملف النسخة الاحتياطية تالف أو غير صالح: ${verifyErr?.message || verifyErr}` });
+    } finally {
+      try { checkDb?.close(); } catch {}
+    }
+
     // Create a safety backup of the current database before replacing!
     try {
       performBackup("pre_restore");
@@ -1302,6 +1318,16 @@ router.post(["/system/restore", "/system/backup/confirm-restore"], upload.single
 
     // 3. Replace DB file
     fs.copyFileSync(sourcePath, actualDbPath);
+
+    // 4. Restore companion uploads archive if saved alongside this backup
+    const uploadsBackupDir = sourcePath + ".uploads";
+    if (fs.existsSync(uploadsBackupDir)) {
+      try {
+        copyRecursiveSync(uploadsBackupDir, getUploadsRootPath());
+      } catch (upErr) {
+        console.warn("Could not restore companion uploads directory:", upErr);
+      }
+    }
 
     // Delete temporary upload if needed
     if (req.file) {
@@ -1540,6 +1566,21 @@ router.post("/system/restore-local", (req, res) => {
       return res.status(404).json({ error: "ملف النسخة الاحتياطية غير موجود على الجهاز" });
     }
 
+    // Verify integrity of selected local SQLite backup before overwriting active DB
+    let checkDb: any = null;
+    try {
+      checkDb = createDatabaseInstance(sourceFilePath);
+      const checkRows = checkDb.pragma("integrity_check");
+      const ok = Array.isArray(checkRows) && checkRows.some((r: any) => Object.values(r).includes("ok"));
+      if (!ok) {
+        return res.status(400).json({ error: "فشل فحص سلامة ملف النسخة الاحتياطية المحلية (integrity_check failed)" });
+      }
+    } catch (verifyErr: any) {
+      return res.status(400).json({ error: `ملف النسخة الاحتياطية المحلية تالف أو غير صالح: ${verifyErr?.message || verifyErr}` });
+    } finally {
+      try { checkDb?.close(); } catch {}
+    }
+
     // Create a safety backup first
     try {
       performBackup("pre_restore");
@@ -1574,6 +1615,16 @@ router.post("/system/restore-local", (req, res) => {
 
     // 4. Copy the selected local backup file
     fs.copyFileSync(sourceFilePath, actualDbPath);
+
+    // 5. Restore companion uploads directory if present
+    const uploadsBackupDir = sourceFilePath + ".uploads";
+    if (fs.existsSync(uploadsBackupDir)) {
+      try {
+        copyRecursiveSync(uploadsBackupDir, getUploadsRootPath());
+      } catch (upErr) {
+        console.warn("Could not restore companion uploads directory:", upErr);
+      }
+    }
 
     res.json({ success: true, message: `تمت استعادة النسخة الاحتياطية (${safeFilename}) بنجاح. سيتم إعادة تشغيل الخادم والبرنامج الآن لتطبيق البيانات المستعادة.` });
 

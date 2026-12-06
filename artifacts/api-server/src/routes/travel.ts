@@ -17,6 +17,7 @@ import {
   type VisaLangCode
 } from "../lib/visa-i18n";
 import { requireGranularPermission } from "../lib/branch-access";
+import { generateVisaCertificatePdf } from "../lib/travel-pdf-generator";
 
 const router = Router();
 
@@ -2210,6 +2211,37 @@ router.get("/travel/visas", (req, res) => {
   sql += ` ORDER BY v.id DESC`;
   const rows = db.prepare(sql).all(...params);
   res.json(rows);
+});
+
+router.get("/travel/visas/:id/pdf", async (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) { res.status(401).json({ error: "غير مصرح" }); return; }
+
+  try {
+    const visa = db.prepare(`
+      SELECT v.*, 
+             c.name as customer_name, c.phone as customer_phone, c.nationality as customer_nationality, c.country as customer_country,
+             p.name_ar as passenger_name_ar, p.name_en as passenger_name_en, p.phone as passenger_phone, p.passport_number, p.nationality as passenger_nationality, p.dob as passenger_dob, p.gender as passenger_gender,
+             po.name as supplier_office_official_name,
+             emb.name as embassy_name, emb.country as embassy_country
+      FROM travel_visas v
+      LEFT JOIN customers c ON c.id = v.customer_id
+      LEFT JOIN travel_passengers p ON p.id = v.passenger_id
+      LEFT JOIN travel_partner_offices po ON po.id = v.supplier_office_id
+      LEFT JOIN travel_embassies emb ON emb.id = v.embassy_id
+      WHERE v.id = ?
+    `).get(req.params.id) as any;
+
+    if (!visa) {
+      res.status(404).json({ error: "معاملة التأشيرة غير موجودة" });
+      return;
+    }
+
+    const pdfRes = await generateVisaCertificatePdf(visa, getRequestOrigin(req));
+    res.json(pdfRes);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "فشل توليد وثيقة التأشيرة PDF" });
+  }
 });
 
 router.post("/travel/visas", (req, res) => {
@@ -4443,7 +4475,7 @@ router.post("/travel/embassies", (req, res) => {
   const {
     name, country, city, embassy_type, phone, whatsapp_number, email,
     website_url, portal_url, address, contact_person, working_hours,
-    required_documents, visa_fees, processing_days, notes
+    required_documents, visa_fees, processing_days, notes, account_code
   } = req.body;
 
   if (!name || !String(name).trim()) {
@@ -4455,19 +4487,45 @@ router.post("/travel/embassies", (req, res) => {
     return;
   }
 
+  let finalAccountCode = account_code;
+  if (!finalAccountCode) {
+    const getNextLiabilitySubCode = () => {
+      const rows = db.prepare("SELECT code FROM accounts WHERE code LIKE '211%' AND code != '21100'").all() as { code: string }[];
+      let maxNum = 21100;
+      for (const r of rows) {
+        const num = parseInt(r.code, 10);
+        if (!isNaN(num) && num > maxNum) {
+          maxNum = num;
+        }
+      }
+      let cand = maxNum + 1;
+      while (db.prepare("SELECT id FROM accounts WHERE code = ?").get(String(cand))) {
+        cand++;
+      }
+      return String(cand);
+    };
+    finalAccountCode = getNextLiabilitySubCode();
+    try {
+      db.prepare(`
+        INSERT INTO accounts (code, name, type, parent_code, balance, active, is_parent, auto_add, level)
+        VALUES (?, ?, 'liability', '21100', 0, 1, 0, 1, 2)
+      `).run(finalAccountCode, `سفارة / قنصلية - ${String(name).trim()}`);
+    } catch (e) {}
+  }
+
   const stmt = db.prepare(`
     INSERT INTO travel_embassies (
       name, country, city, embassy_type, phone, whatsapp_number, email,
       website_url, portal_url, address, contact_person, working_hours,
-      required_documents, visa_fees, processing_days, notes, active
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      required_documents, visa_fees, processing_days, account_code, notes, active
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
 
   const info = stmt.run(
     String(name).trim(), String(country).trim(), city || null, embassy_type || 'embassy',
     phone || null, whatsapp_number || phone || null, email || null,
     website_url || null, portal_url || null, address || null, contact_person || null, working_hours || null,
-    required_documents || null, Number(visa_fees || 0), Number(processing_days || 7), notes || null
+    required_documents || null, Number(visa_fees || 0), Number(processing_days || 7), finalAccountCode || null, notes || null
   );
 
   const created = db.prepare("SELECT * FROM travel_embassies WHERE id = ?").get(info.lastInsertRowid);
@@ -4493,19 +4551,19 @@ router.put("/travel/embassies/:id", (req, res) => {
   const {
     name, country, city, embassy_type, phone, whatsapp_number, email,
     website_url, portal_url, address, contact_person, working_hours,
-    required_documents, visa_fees, processing_days, notes, active
+    required_documents, visa_fees, processing_days, notes, active, account_code
   } = req.body;
 
   db.prepare(`
     UPDATE travel_embassies SET
       name = ?, country = ?, city = ?, embassy_type = ?, phone = ?, whatsapp_number = ?, email = ?,
       website_url = ?, portal_url = ?, address = ?, contact_person = ?, working_hours = ?,
-      required_documents = ?, visa_fees = ?, processing_days = ?, notes = ?, active = ?
+      required_documents = ?, visa_fees = ?, processing_days = ?, account_code = ?, notes = ?, active = ?
     WHERE id = ?
   `).run(
     name, country, city || null, embassy_type || 'embassy', phone || null, whatsapp_number || null, email || null,
     website_url || null, portal_url || null, address || null, contact_person || null, working_hours || null,
-    required_documents || null, Number(visa_fees || 0), Number(processing_days || 7), notes || null,
+    required_documents || null, Number(visa_fees || 0), Number(processing_days || 7), account_code || null, notes || null,
     active !== undefined ? (active ? 1 : 0) : 1,
     req.params.id
   );

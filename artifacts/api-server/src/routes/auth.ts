@@ -42,10 +42,50 @@ import {
   OfflineLicenseSnapshot,
 } from "../lib/hybrid-crypto";
 import { logger } from "../lib/logger";
+import { ensureLanTablesInitialized, recordLanDeviceLog } from "../lib/lan-schema";
+import { broadcastLanEvent } from "../lib/lan-network";
 import os from "node:os";
 import crypto from "node:crypto";
 
 const router = Router();
+
+const loginFailureBuckets = new Map<string, number[]>();
+
+function resolveLoginClientIp(req: any): string {
+  const fwd = String(req.headers?.["x-forwarded-for"] || "").split(",")[0].trim();
+  const raw = fwd || req.socket?.remoteAddress || req.ip || "";
+  return raw.replace(/^::ffff:/, "") || "127.0.0.1";
+}
+
+function isLoginIpRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const maxFailures = 25;
+  const recent = (loginFailureBuckets.get(ip) || []).filter((ts) => now - ts < windowMs);
+  loginFailureBuckets.set(ip, recent);
+  return recent.length >= maxFailures;
+}
+
+function recordLoginIpFailure(ip: string, req?: any): void {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const recent = (loginFailureBuckets.get(ip) || []).filter((ts) => now - ts < windowMs);
+  recent.push(now);
+  loginFailureBuckets.set(ip, recent);
+  if (recent.length === 25) {
+    const devId = String(req?.headers?.["x-lan-device-id"] || "").trim().toUpperCase();
+    try {
+      ensureLanTablesInitialized();
+      recordLanDeviceLog({
+        deviceId: devId || null,
+        eventType: "security_alert",
+        severity: "security",
+        ipAddress: ip,
+        message: "تم رصد محاولات دخول متكررة فاشلة من نفس عنوان IP وتفعيل الحظر المؤقت (Rate Limit)",
+      });
+    } catch {}
+  }
+}
 
 export function getSystemDeviceId(): string {
   try {
@@ -591,6 +631,15 @@ export function getAuthUser(req: any) {
 }
 
 router.post("/auth/login", async (req, res) => {
+  const loginIp = resolveLoginClientIp(req);
+  if (isLoginIpRateLimited(loginIp)) {
+    res.status(429).json({
+      error: "too_many_attempts",
+      code: "too_many_attempts",
+      message: "تم تعليق محاولات تسجيل الدخول مؤقتاً من هذا العنوان بسبب تكرار المحاولات الفاشلة. يرجى المحاولة بعد 15 دقيقة.",
+    });
+    return;
+  }
   const { username, password, cloud_url, device_id, installation_id, force_offline, branch_connect_code, tenant_id } = req.body || {};
   if (!username || !password) {
     res.status(400).json({ error: "يرجى إدخال اسم المستخدم وكلمة المرور" });
@@ -1011,6 +1060,7 @@ router.post("/auth/login", async (req, res) => {
   }
 
   if (!user || !user.active) {
+    recordLoginIpFailure(loginIp, req);
     res.status(401).json({ error: "اسم المستخدم أو كلمة المرور غير صحيحة أو الحساب معطل" });
     return;
   }
@@ -1051,6 +1101,7 @@ router.post("/auth/login", async (req, res) => {
   }
 
   if (!ok) {
+    recordLoginIpFailure(loginIp, req);
     try {
       const attempts = Number(user.failed_login_attempts || 0) + 1;
       if (attempts >= 5) {
@@ -1253,10 +1304,116 @@ router.post("/auth/login", async (req, res) => {
     return;
   }
 
+  // Verify LAN Client Device status if logging in from a LAN Client Workstation
+  const rawLanDeviceId = String(req.headers?.["x-lan-device-id"] || req.body?.lan_device_id || "").trim().toUpperCase();
+  const rawLanSecret = String(req.headers?.["x-lan-device-secret"] || req.body?.lan_device_secret || "").trim();
+  const clientIp = (String(req.headers?.["x-forwarded-for"] || "").split(",")[0].trim() || req.socket?.remoteAddress || req.ip || "").replace(/^::ffff:/, "") || "127.0.0.1";
+  let lanDeviceRow: any = null;
+
+  if (rawLanDeviceId) {
+    ensureLanTablesInitialized();
+    lanDeviceRow = masterDb.prepare("SELECT * FROM lan_devices WHERE UPPER(device_id) = ?").get(rawLanDeviceId) as any;
+    if (!lanDeviceRow) {
+      res.status(403).json({
+        error: "device_not_approved",
+        code: "device_not_approved",
+        message: "هذا الجهاز غير مسجل على الخادم الرئيسي. يرجى إرسال طلب انضمام وانتظار موافقة المدير.",
+      });
+      return;
+    }
+    if (lanDeviceRow.status === "revoked") {
+      res.status(403).json({
+        error: "device_revoked",
+        code: "device_revoked",
+        message: "تم إلغاء اعتماد هذا الجهاز من قبل المدير.",
+      });
+      return;
+    }
+    if (lanDeviceRow.status === "disabled") {
+      res.status(403).json({
+        error: "device_disabled",
+        code: "device_disabled",
+        message: "هذا الجهاز معطل حالياً من لوحة إدارة الأجهزة.",
+      });
+      return;
+    }
+    if (lanDeviceRow.status !== "approved") {
+      res.status(403).json({
+        error: "device_not_approved",
+        code: "device_not_approved",
+        message: "طلب انضمام هذا الجهاز ما زال بانتظار موافقة المدير.",
+      });
+      return;
+    }
+    if (lanDeviceRow.device_secret_hash) {
+      const providedHash = crypto.createHash("sha256").update(rawLanSecret).digest("hex");
+      if (!rawLanSecret || providedHash !== lanDeviceRow.device_secret_hash) {
+        recordLanDeviceLog({
+          deviceId: rawLanDeviceId,
+          deviceName: lanDeviceRow.custom_name || lanDeviceRow.device_name,
+          eventType: "security_alert",
+          severity: "security",
+          ipAddress: clientIp,
+          username: user.username,
+          message: "محاولة تسجيل دخول من جهاز فرعي برمز اقتران غير صحيح",
+        });
+        res.status(403).json({
+          error: "device_revoked",
+          code: "device_revoked",
+          message: "فشل التحقق من ربط هذا الجهاز بالخادم الرئيسي. يرجى إعادة الربط.",
+        });
+        return;
+      }
+    }
+  }
+
   const token = createSession(user.id, userTenantId, user.username);
 
   // Log active session in erp_sessions inside tenant scope
-  const deviceName = req.body.device_name || (req.headers["user-agent"] ? req.headers["user-agent"].split(" ")[0] : "متصفح الويب");
+  const baseDeviceName = req.body.device_name || (req.headers["user-agent"] ? req.headers["user-agent"].split(" ")[0] : "متصفح الويب");
+  const deviceName = lanDeviceRow ? `${lanDeviceRow.custom_name || lanDeviceRow.device_name} (${rawLanDeviceId})` : baseDeviceName;
+
+  if (lanDeviceRow) {
+    try {
+      masterDb.prepare(`
+        INSERT INTO lan_device_sessions (
+          device_id, token, user_id, username, user_name, ip_address, login_at, last_activity_at, status
+        ) VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'), datetime('now', 'localtime'), 'active')
+      `).run(rawLanDeviceId, token, user.id, user.username, user.name, clientIp);
+
+      masterDb.prepare(`
+        UPDATE lan_devices
+        SET connection_status = 'online',
+            ip_address = ?,
+            last_ip = ?,
+            current_user_id = ?,
+            current_username = ?,
+            current_user_name = ?,
+            last_seen_at = datetime('now', 'localtime'),
+            updated_at = datetime('now', 'localtime')
+        WHERE id = ?
+      `).run(clientIp, clientIp, user.id, user.username, user.name, lanDeviceRow.id);
+
+      recordLanDeviceLog({
+        deviceId: rawLanDeviceId,
+        deviceName: lanDeviceRow.custom_name || lanDeviceRow.device_name,
+        eventType: "login",
+        severity: "info",
+        userId: user.id,
+        username: user.username,
+        ipAddress: clientIp,
+        message: `تسجيل دخول المستخدم (${user.name}) من الجهاز الفرعي (${lanDeviceRow.custom_name || lanDeviceRow.device_name})`,
+      });
+
+      broadcastLanEvent("device_online", {
+        deviceId: rawLanDeviceId,
+        deviceName: lanDeviceRow.custom_name || lanDeviceRow.device_name,
+        ipAddress: clientIp,
+        currentUser: user.name,
+      });
+    } catch {}
+  }
+
   runWithTenant(userTenantId, () => {
     try {
       db.prepare(`
@@ -1265,7 +1422,7 @@ router.post("/auth/login", async (req, res) => {
       `).run(user.name, deviceName, effectiveBranchId);
       db.prepare(
         "INSERT INTO audit_logs (user_id, user_name, action, action_type, entity_type, details, branch_id, module, outcome, created_at) VALUES (?, ?, ?, 'login', 'auth', ?, ?, 'auth', 'success', datetime('now', 'localtime'))"
-      ).run(user.id, user.name, `تسجيل دخول: ${user.name}`, `فرع #${effectiveBranchId} (${branchMeta?.name || "الفرع الرئيسي"})`, effectiveBranchId);
+      ).run(user.id, user.name, `تسجيل دخول: ${user.name}`, `فرع #${effectiveBranchId} (${branchMeta?.name || "الفرع الرئيسي"})${lanDeviceRow ? ` • جهاز: ${lanDeviceRow.custom_name || lanDeviceRow.device_name}` : ""}`, effectiveBranchId);
     } catch (err) {
       console.error("Failed to log erp session:", err);
     }
@@ -1387,6 +1544,28 @@ router.post("/auth/logout", (req, res) => {
         }
       }
     }
+    try {
+      const lanSess = masterDb.prepare("SELECT device_id FROM lan_device_sessions WHERE token = ?").get(token) as { device_id?: string } | undefined;
+      if (lanSess?.device_id) {
+        masterDb.prepare(`
+          UPDATE lan_device_sessions
+          SET status = 'logged_out', logout_at = datetime('now', 'localtime')
+          WHERE token = ?
+        `).run(token);
+        masterDb.prepare(`
+          UPDATE lan_devices
+          SET current_user_id = NULL, current_username = NULL, current_user_name = NULL, updated_at = datetime('now', 'localtime')
+          WHERE device_id = ?
+        `).run(lanSess.device_id);
+        recordLanDeviceLog({
+          deviceId: lanSess.device_id,
+          eventType: "logout",
+          severity: "info",
+          userId: userId || undefined,
+          message: "تم تسجيل خروج المستخدم من الجهاز الفرعي",
+        });
+      }
+    } catch {}
     deleteSession(token);
   }
   res.json({ ok: true });

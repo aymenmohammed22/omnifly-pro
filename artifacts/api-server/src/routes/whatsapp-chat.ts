@@ -8,6 +8,7 @@ import {
   ensureTravelEmbassiesTable,
 } from "../lib/sqlite";
 import { ensureSyncMetadataAndTriggers } from "../lib/hybrid-sync-schema";
+import { getUploadsRootPath } from "../lib/db-paths";
 import { getAuthUser } from "./auth";
 import {
   dispatchViaActiveGateways,
@@ -345,7 +346,7 @@ function saveAttachmentIfPresent(
   file_name?: string
 ): { localSavedPath: string | null; publicSavedUrl: string | null } {
   if (!file_base64) return { localSavedPath: null, publicSavedUrl: null };
-  const dir = path.resolve(process.cwd(), "public/uploads/whatsapp_attachments");
+  const dir = path.join(getUploadsRootPath(), "whatsapp_attachments");
   try {
     fs.mkdirSync(dir, { recursive: true });
     const cleanBase64 = String(file_base64).replace(/^data:[^;]+;base64,/, "");

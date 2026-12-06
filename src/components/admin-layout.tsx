@@ -84,7 +84,9 @@ import {
   Fingerprint,
   LogIn,
   Shield,
-  Cloud
+  Cloud,
+  Server,
+  Laptop
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AppIcon } from "./AppLogo";
@@ -572,6 +574,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
         { name: "دليل الفنادق والمنتجعات Hotels Catalog", href: "/travel-hotels-db", icon: Building2 },
         { name: "حجوزات الفنادق Hotel Bookings", href: "/travel-hotels", icon: Hotel },
         { name: "معاملات وخدمات التأشيرات Visas", href: "/travel-visas", icon: Globe, highlight: true },
+        { name: "إدارة السفارات والقنصليات Embassy Management", href: "/travel-embassies", icon: Landmark, highlight: true },
         { name: "برامج وباقات الرحلات السياحية Packages", href: "/travel-packages", icon: Compass },
         { name: "إدارة النقل واللوجستيات Logistics", href: "/travel-transport", icon: Truck },
         { name: "التأمين الصحي والسياحي Insurance", href: "/travel-insurance", icon: ShieldCheck },
@@ -657,6 +660,8 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
         { name: "تصميم الترويسة والوثائق والسندات", href: "/document-print-settings", icon: Palette },
         { name: "النسخ الاحتياطي واستعادة البيانات", href: "/backup-restore", icon: Database },
         { name: "مركز المزامنة السحابية والمحلية", href: "/sync-center", icon: Cloud },
+        { name: "إعدادات الجهاز الرئيسي (Main Server)", href: "/main-server-settings", icon: Server, highlight: true },
+        { name: "إدارة الأجهزة المتصلة والشبكة (LAN)", href: "/device-management", icon: Laptop, highlight: true },
         ...(isDeveloper ? [{ name: "تراخيص التشغيل والتفعيل", href: "/licenses", icon: KeyRound }] : []),
         { name: "سجل الطباعة والتحكم", href: "/print-log", icon: Printer },
         { name: "إعدادات النظام العامة", href: "/settings", icon: Settings },
@@ -795,7 +800,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
         initialState["sys_enterprise"] = true;
       } else if (location.startsWith("/travel-operations") || location.startsWith("/travel-wizard") || location.startsWith("/travel-manager") || location.startsWith("/travel-approvals") || location.startsWith("/travel-branches") || location.startsWith("/travel-tasks") || location.startsWith("/travel-documents") || location.startsWith("/travel-settings") || location.startsWith("/passengers") || location.startsWith("/customers")) {
         initialState["sys_travel"] = true;
-      } else if (location.startsWith("/travel-bookings") || location.startsWith("/travel-refunds") || location.startsWith("/travel-modifications") || location.startsWith("/travel-hotels") || location.startsWith("/travel-visas") || location.startsWith("/travel-packages") || location.startsWith("/travel-transport") || location.startsWith("/travel-bus") || location.startsWith("/travel-insurance") || location.startsWith("/travel-airlines") || location.startsWith("/travel-airports")) {
+      } else if (location.startsWith("/travel-bookings") || location.startsWith("/travel-refunds") || location.startsWith("/travel-modifications") || location.startsWith("/travel-hotels") || location.startsWith("/travel-visas") || location.startsWith("/travel-embassies") || location.startsWith("/travel-packages") || location.startsWith("/travel-transport") || location.startsWith("/travel-bus") || location.startsWith("/travel-insurance") || location.startsWith("/travel-airlines") || location.startsWith("/travel-airports")) {
         initialState["sys_services"] = true;
       } else if (location.startsWith("/travel-invoices") || location.startsWith("/travel-quotations") || location.startsWith("/travel-commissions") || location.startsWith("/travel-reports") || location.startsWith("/reports")) {
         initialState["sys_sales"] = true;
@@ -805,7 +810,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
         initialState["sys_accounting"] = true;
       } else if (location.startsWith("/hr")) {
         initialState["sys_hr"] = true;
-      } else if (location.startsWith("/users") || location.startsWith("/audit") || location.startsWith("/licenses") || location.startsWith("/sync-center") || location.startsWith("/cloud-sync") || location.startsWith("/settings") || location.startsWith("/currencies") || location.startsWith("/document-print-settings") || location.startsWith("/branches") || location.startsWith("/backup-restore")) {
+      } else if (location.startsWith("/users") || location.startsWith("/audit") || location.startsWith("/licenses") || location.startsWith("/sync-center") || location.startsWith("/cloud-sync") || location.startsWith("/main-server-settings") || location.startsWith("/device-management") || location.startsWith("/settings") || location.startsWith("/currencies") || location.startsWith("/document-print-settings") || location.startsWith("/branches") || location.startsWith("/backup-restore")) {
         initialState["sys_admin"] = true;
       } else if (location.startsWith("/brochures") || location.startsWith("/system-guide")) {
         initialState["sys_help"] = true;

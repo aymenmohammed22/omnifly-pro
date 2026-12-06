@@ -3464,6 +3464,45 @@ function renderPurpleChevronStripSvg(): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 616 20" width="100%" height="14" preserveAspectRatio="none" style="display:block;">${chevrons}</svg>`;
 }
 
+function renderSaudiEmblemSvg(color = "#15803d"): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="56" height="56" style="display:inline-block;vertical-align:middle;">
+    <g fill="${color}">
+      <!-- Palm crown fronds -->
+      <path d="M50 10 C48 16 43 21 34 25 C41 24 47 21 50 17 C53 21 59 24 66 25 C57 21 52 16 50 10 Z"/>
+      <path d="M50 19 C44 25 36 28 27 29 C35 29 43 27 48 22 C51 25 55 27 60 28 C67 29 73 29 73 29 C65 28 56 25 50 19 Z"/>
+      <path d="M49 26 C41 32 30 36 21 35 C29 37 39 35 46 30 C49 33 52 34 54 35 C62 37 71 37 79 35 C70 36 60 32 52 26 Z"/>
+      <path d="M48 33 C40 39 28 43 18 42 C27 45 38 42 46 37 C48 39 52 39 54 37 C62 42 73 45 82 42 C72 43 60 39 52 33 Z"/>
+      <path d="M47 41 C41 46 31 50 22 51 C30 52 40 49 46 44 C48 46 52 46 54 44 C60 49 70 52 78 51 C69 50 59 46 53 41 Z"/>
+      <!-- Palm trunk -->
+      <path d="M48 52 C48 44 49 36 50 28 C51 36 52 44 52 52 Z"/>
+      <!-- Crossed curved swords -->
+      <path d="M18 82 L30 70 C40 60 58 53 74 51 C65 61 53 73 40 80 L28 86 L25 83 L18 82 Z"/>
+      <path d="M82 82 L70 70 C60 60 42 53 26 51 C35 61 47 73 60 80 L72 86 L75 83 L82 82 Z"/>
+      <!-- Sword Hilts -->
+      <circle cx="17" cy="83" r="2.5"/>
+      <circle cx="83" cy="83" r="2.5"/>
+      <rect x="22" y="78" width="8" height="2" transform="rotate(45 26 79)"/>
+      <rect x="70" y="78" width="8" height="2" transform="rotate(-45 74 79)"/>
+    </g>
+  </svg>`;
+}
+
+function renderKsaVisaLogoSvg(): string {
+  return `<div class="ksa-visa-brand" dir="ltr">
+    <div class="ksa-visa-crest">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" width="38" height="38">
+        <rect width="44" height="44" rx="8" fill="#15803d"/>
+        <path d="M11 22 L19 30 L33 14" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="33" cy="31" r="2.5" fill="#eab308"/>
+      </svg>
+    </div>
+    <div class="ksa-visa-titles">
+      <div class="ksa-visa-main">KSA VISA</div>
+      <div class="ksa-visa-ar" dir="rtl">التأشيرة السعودية</div>
+    </div>
+  </div>`;
+}
+
 export function generateIssuedVisaA4Html(params: {
   visa: any;
   settings?: any;
@@ -3876,95 +3915,92 @@ export function generateIssuedVisaA4Html(params: {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding-bottom: 10px;
+      padding-bottom: 8px;
       border-bottom: 1.5px solid #cbd5e1;
       gap: 12px;
+      direction: ltr;
     }
-    .authority-block {
-      text-align: ${isRtl ? "right" : "left"};
-      min-width: 220px;
+    .header-left-col {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .ksa-visa-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .ksa-visa-crest {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .ksa-visa-titles {
+      line-height: 1.15;
+    }
+    .ksa-visa-main {
+      font-size: 15pt;
+      font-weight: 900;
+      letter-spacing: 0.5px;
+      color: #0f172a;
+    }
+    .ksa-visa-ar {
+      font-size: 8pt;
+      font-weight: 700;
+      color: #475569;
+    }
+    .intl-visa-brand {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      line-height: 1.1;
+    }
+    .portal-code {
+      font-size: 14pt;
+      font-weight: 900;
+      color: #0f172a;
+      letter-spacing: 0.5px;
+    }
+    .portal-sub {
+      font-size: 8pt;
+      font-weight: 700;
+      color: #64748b;
+    }
+    .header-right-col {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      direction: rtl;
+    }
+    .authority-emblem-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .authority-text-block {
+      text-align: right;
     }
     .authority-ar {
-      font-family: 'Amiri', 'Cairo', 'Noto Sans SC', 'Noto Sans Devanagari', serif;
-      font-size: 18pt;
+      font-family: 'Amiri', 'Cairo', serif;
+      font-size: 15pt;
       font-weight: 700;
       color: #1e293b;
       line-height: 1.15;
     }
     .authority-en {
-      font-size: 8.5pt;
+      font-size: 8pt;
       font-weight: 700;
-      letter-spacing: 0.7px;
+      letter-spacing: 0.6px;
       color: #334155;
       margin-top: 2px;
     }
-    .agency-header-left {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      direction: ltr;
-    }
-    .portal-mark {
-      text-align: center;
-      border-right: 1px solid #cbd5e1;
-      padding-right: 10px;
-      color: #312e81;
-      font-weight: 900;
-      line-height: 1.05;
-    }
-    .portal-mark .top { font-size: 13pt; letter-spacing: 0.5px; }
-    .portal-mark .bot { font-size: 12pt; color: #4338ca; }
-    .portal-mark .sub { font-size: 6.5pt; color: #64748b; font-weight: 700; margin-top: 2px; }
-    .agency-brand-box {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      direction: ${isRtl ? "rtl" : "ltr"};
-    }
-    .agency-logo-frame {
-      width: 68px;
-      height: 68px;
-      border-radius: 50%;
-      border: 1.5px solid #cbd5e1;
-      background: #ffffff;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-      padding: 4px;
-      flex-shrink: 0;
-    }
-    .agency-logo-frame img {
-      max-width: 100%;
-      max-height: 100%;
-      object-fit: contain;
-    }
-    .agency-meta {
-      text-align: ${isRtl ? "right" : "left"};
-      max-width: 220px;
-    }
-    .agency-name-ar {
-      font-size: 11pt;
-      font-weight: 900;
-      color: #0f172a;
-      line-height: 1.25;
-    }
-    .agency-sub {
-      font-size: 8pt;
-      font-weight: 600;
-      color: #475569;
-      margin-top: 1px;
-    }
-    .agency-contact {
-      font-size: 7.5pt;
-      color: #64748b;
-      margin-top: 2px;
-      font-family: monospace;
-    }
-    /* Bilingual 3-Column Rows */
+    /* Bilingual 3-Column Rows (English Left, Value Center, Arabic Right) */
     .bi-table {
       width: 100%;
       border-collapse: collapse;
+      direction: ltr;
     }
     .bi-table tr {
       border-bottom: 1px solid #cbd5e1;
@@ -3973,30 +4009,31 @@ export function generateIssuedVisaA4Html(params: {
       border-bottom: none;
     }
     .bi-table td {
-      padding: 7px 6px;
+      padding: 6.5px 6px;
       vertical-align: middle;
     }
-    .col-ar {
-      width: 24%;
-      text-align: ${isRtl ? "right" : "left"};
-      font-weight: 700;
-      font-size: 9.5pt;
-      color: #1e293b;
+    .col-en {
+      width: 25%;
+      text-align: left;
+      direction: ltr;
+      font-weight: 600;
+      font-size: 9pt;
+      color: #334155;
     }
     .col-val {
-      width: 52%;
+      width: 50%;
       text-align: center;
       font-weight: 800;
       font-size: 10pt;
       color: #0f172a;
     }
-    .col-en {
-      width: 24%;
-      text-align: ${isRtl ? "left" : "right"};
-      direction: ltr;
-      font-weight: 600;
-      font-size: 9pt;
-      color: #334155;
+    .col-ar {
+      width: 25%;
+      text-align: right;
+      direction: rtl;
+      font-weight: 700;
+      font-size: 9.5pt;
+      color: #1e293b;
     }
     .chevron-strip {
       margin: 6px 0 4px 0;
@@ -4004,27 +4041,29 @@ export function generateIssuedVisaA4Html(params: {
     }
     /* Barcode Section */
     .barcode-section {
-      padding: 10px 0 8px 0;
+      padding: 8px 0 6px 0;
       border-top: 1px solid #cbd5e1;
+      direction: ltr;
     }
     .barcode-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
     }
     .barcode-row:last-child {
       margin-bottom: 0;
     }
-    .barcode-label-ar {
-      width: 24%;
-      text-align: ${isRtl ? "right" : "left"};
-      font-weight: 700;
-      font-size: 9.5pt;
-      color: #1e293b;
+    .barcode-label-en {
+      width: 25%;
+      text-align: left;
+      direction: ltr;
+      font-weight: 600;
+      font-size: 9pt;
+      color: #334155;
     }
     .barcode-center {
-      width: 52%;
+      width: 50%;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -4038,65 +4077,81 @@ export function generateIssuedVisaA4Html(params: {
       margin-top: 2px;
       color: #0f172a;
     }
-    .barcode-label-en {
-      width: 24%;
-      text-align: ${isRtl ? "left" : "right"};
-      direction: ltr;
-      font-weight: 600;
-      font-size: 9pt;
-      color: #334155;
+    .barcode-label-ar {
+      width: 25%;
+      text-align: right;
+      direction: rtl;
+      font-weight: 700;
+      font-size: 9.5pt;
+      color: #1e293b;
     }
     /* Notice Section */
     .notice-box {
       text-align: center;
-      padding: 12px 8px 10px 8px;
-      line-height: 1.65;
+      padding: 10px 8px 8px 8px;
+      line-height: 1.6;
     }
     .notice-red-ar {
       color: #b91c1c;
       font-weight: 700;
-      font-size: 9pt;
+      font-size: 8.8pt;
     }
     .notice-red-en {
       color: #b91c1c;
       font-weight: 600;
-      font-size: 8.5pt;
-      margin-bottom: 6px;
+      font-size: 8.2pt;
+      margin-bottom: 5px;
     }
     .notice-dark-ar {
       color: #1e293b;
       font-weight: 700;
-      font-size: 8.8pt;
+      font-size: 8.5pt;
     }
     .notice-dark-en {
       color: #334155;
       font-weight: 600;
-      font-size: 8.2pt;
+      font-size: 8pt;
     }
-    /* Footer QR + MRZ */
+    /* Footer QR + Agency Info */
     .footer-qr-row {
       display: flex;
       justify-content: space-between;
-      align-items: flex-end;
-      padding: 8px 6px 6px 6px;
+      align-items: center;
+      padding: 6px 4px;
+      direction: ltr;
       gap: 12px;
     }
     .qr-box {
-      padding: 3px;
+      padding: 2px;
       border: 1px solid #e2e8f0;
       background: #ffffff;
+      flex-shrink: 0;
     }
     .footer-agency-center {
       text-align: center;
       font-size: 8pt;
       color: #475569;
       flex: 1;
-      line-height: 1.5;
+      line-height: 1.45;
     }
     .footer-agency-center strong {
       color: #0f172a;
       font-size: 9pt;
       display: block;
+    }
+    .agency-head-ar {
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .agency-head-en {
+      font-weight: 700;
+      color: #334155;
+      font-size: 7.8pt;
+    }
+    .agency-contacts {
+      font-size: 7.2pt;
+      color: #64748b;
+      margin-top: 1px;
     }
     .mrz-block {
       margin-top: 6px;
@@ -4105,11 +4160,11 @@ export function generateIssuedVisaA4Html(params: {
       text-align: center;
       direction: ltr;
       font-family: 'Courier New', Courier, monospace;
-      font-size: 9.2pt;
+      font-size: 9pt;
       font-weight: 700;
       letter-spacing: 1.4px;
       color: #0f172a;
-      line-height: 1.45;
+      line-height: 1.4;
       white-space: pre;
       overflow: hidden;
     }
@@ -4119,51 +4174,43 @@ export function generateIssuedVisaA4Html(params: {
   <div class="visa-sheet">
     <!-- Top Header -->
     <div class="visa-header">
-      <div class="authority-block">
-        <div class="authority-ar">${escapeVisaHtml(countryTitleLocal)}</div>
-        <div class="authority-en" dir="ltr">${escapeVisaHtml(countryTitleEn)}</div>
+      <div class="header-left-col">
+        ${isSaudi ? renderKsaVisaLogoSvg() : `
+          <div class="intl-visa-brand">
+            <span class="portal-code">${portalBadgeTop}</span>
+            <span class="portal-sub">E-VISA</span>
+          </div>
+        `}
       </div>
 
-      <div class="agency-header-left">
-        <div class="portal-mark">
-          <div class="top">${portalBadgeTop}</div>
-          <div class="bot">${portalBadgeBottom}</div>
-          <div class="sub">E-VISA</div>
-        </div>
-        <div class="agency-brand-box">
-          ${allowLogo && logoUrl ? `<div class="agency-logo-frame"><img src="${escapeVisaHtml(logoUrl)}" alt="${escapeVisaHtml(agencyName)}" /></div>` : ""}
-          <div class="agency-meta">
-            <div class="agency-name-ar">${escapeVisaHtml(agencyName)}</div>
-            <div class="agency-sub">${escapeVisaHtml(agencySubtitle)}</div>
-            ${(agencyPhone || agencyAddress) ? `<div class="agency-contact">${escapeVisaHtml([agencyPhone, agencyAddress].filter(Boolean).join(" • "))}</div>` : ""}
-            ${agencyTax ? `<div class="agency-contact">${TL.taxId}: ${escapeVisaHtml(agencyTax)}${agencyLicense ? ` | ${TL.licNo}: ${escapeVisaHtml(agencyLicense)}` : ""}</div>` : ""}
+      <div class="header-right-col">
+        <div class="authority-emblem-wrap">
+          ${isSaudi ? renderSaudiEmblemSvg("#15803d") : ""}
+          <div class="authority-text-block">
+            <div class="authority-ar">${escapeVisaHtml(countryTitleLocal)}</div>
+            <div class="authority-en" dir="ltr">${escapeVisaHtml(countryTitleEn)}</div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Top Summary Table -->
-    <table class="bi-table">
+    <!-- Top Summary Table (Exact 3 rows matching official reference image) -->
+    <table class="bi-table top-table">
       <tbody>
         <tr>
-          <td class="col-ar">${TL.visaNo}</td>
-          <td class="col-val" dir="ltr" style="font-family:monospace;font-size:11pt;">${escapeVisaHtml(issuedVisaNo)}</td>
-          <td class="col-en">Visa No.</td>
-        </tr>
-        <tr>
-          <td class="col-ar">${TL.validFrom}</td>
-          <td class="col-val" dir="ltr">${escapeVisaHtml(validFrom)}${validUntil ? ` <span style="font-size:8.5pt;color:#475569;font-weight:600;">— ${escapeVisaHtml(validUntil)}</span>` : ""}</td>
           <td class="col-en">Valid From</td>
+          <td class="col-val" dir="ltr">${escapeVisaHtml(validFrom)}${validUntil ? ` <span style="font-size:8pt;color:#64748b;font-weight:600;">(— ${escapeVisaHtml(validUntil)})</span>` : ""}</td>
+          <td class="col-ar">${TL.validFrom}</td>
         </tr>
         <tr>
-          <td class="col-ar">${TL.duration}</td>
-          <td class="col-val">${durationDisplay}</td>
           <td class="col-en">Duration of Stay</td>
+          <td class="col-val">${durationDisplay}</td>
+          <td class="col-ar">${TL.duration}</td>
         </tr>
         <tr>
-          <td class="col-ar">${TL.passportNo}</td>
-          <td class="col-val" dir="ltr" style="font-family:monospace;letter-spacing:1px;">${escapeVisaHtml(passportNo)}</td>
           <td class="col-en">Passport No.</td>
+          <td class="col-val" dir="ltr" style="font-family:monospace;font-size:10.5pt;letter-spacing:1px;">${escapeVisaHtml(passportNo)}</td>
+          <td class="col-ar">${TL.passportNo}</td>
         </tr>
       </tbody>
     </table>
@@ -4171,64 +4218,64 @@ export function generateIssuedVisaA4Html(params: {
     <!-- Purple Divider 1 -->
     <div class="chevron-strip">${chevronStrip}</div>
 
-    <!-- Main Visa Details Table -->
-    <table class="bi-table">
+    <!-- Main Visa Details Table (Exact 7 rows matching official reference image) -->
+    <table class="bi-table middle-table">
       <tbody>
         <tr>
-          <td class="col-ar">${TL.placeOfIssue}</td>
+          <td class="col-en">Place of issue</td>
           <td class="col-val">${placeOfIssueHtml}</td>
-          <td class="col-en">Place of Issue</td>
+          <td class="col-ar">${TL.placeOfIssue}</td>
         </tr>
         <tr>
-          <td class="col-ar">${TL.name}</td>
-          <td class="col-val">${paxFullDisplay}</td>
           <td class="col-en">Name</td>
+          <td class="col-val">${paxFullDisplay}</td>
+          <td class="col-ar">${TL.name}</td>
         </tr>
         <tr>
-          <td class="col-ar">${TL.birthDate}</td>
-          <td class="col-val" dir="ltr">${escapeVisaHtml(birthDateDisplay)}</td>
           <td class="col-en">Birth Date</td>
+          <td class="col-val" dir="ltr">${escapeVisaHtml(birthDateDisplay)}</td>
+          <td class="col-ar">${TL.birthDate}</td>
         </tr>
         <tr>
-          <td class="col-ar">${TL.nationality}</td>
-          <td class="col-val">${natInfo.labelHtml}</td>
           <td class="col-en">Nationality</td>
+          <td class="col-val">${natInfo.labelHtml}</td>
+          <td class="col-ar">${TL.nationality}</td>
         </tr>
         <tr>
-          <td class="col-ar">${TL.visaType}</td>
-          <td class="col-val">${visaTypeDisplayHtml}</td>
           <td class="col-en">Type Of Visa</td>
+          <td class="col-val">${visaTypeDisplayHtml}</td>
+          <td class="col-ar">${TL.visaType}</td>
         </tr>
         <tr>
-          <td class="col-ar">${operatorLabelLocal}</td>
-          <td class="col-val">${escapeVisaHtml(operatorName)}</td>
           <td class="col-en">${operatorLabelEn}</td>
+          <td class="col-val">${escapeVisaHtml(operatorName)}</td>
+          <td class="col-ar">${operatorLabelLocal}</td>
         </tr>
         <tr>
-          <td class="col-ar">${TL.externalAgent}</td>
-          <td class="col-val">${escapeVisaHtml(externalAgentName)}</td>
           <td class="col-en">External Agent</td>
+          <td class="col-val">${escapeVisaHtml(externalAgentName)}</td>
+          <td class="col-ar">${TL.externalAgent}</td>
         </tr>
       </tbody>
     </table>
 
-    <!-- Dual Linear Barcode Block -->
+    <!-- Dual Linear Barcode Block (Matching official reference image) -->
     <div class="barcode-section">
       <div class="barcode-row">
-        <div class="barcode-label-ar">${TL.visaNo}</div>
+        <div class="barcode-label-en">Visa No.</div>
         <div class="barcode-center">
           ${visaBarcodeSvg}
           <div class="barcode-num" dir="ltr">${escapeVisaHtml(issuedVisaNo)}</div>
         </div>
-        <div class="barcode-label-en">Visa No.</div>
+        <div class="barcode-label-ar">${TL.visaNo}</div>
       </div>
       <div class="barcode-row">
-        <div class="barcode-label-ar">${TL.appNo}</div>
+        <div class="barcode-label-en">Application No.</div>
         <div class="barcode-center">
           ${appBarcodeSvg}
           <div class="barcode-num" dir="ltr">${escapeVisaHtml(applicationNo)}</div>
         </div>
-        <div class="barcode-label-en">Application No.</div>
+        <div class="barcode-label-ar">${TL.appNo}</div>
       </div>
     </div>
 
@@ -4243,13 +4290,13 @@ export function generateIssuedVisaA4Html(params: {
 
     <!-- Footer QR Verification & Agency Stamp -->
     <div class="footer-qr-row">
-      <div class="qr-box">${qrRightSvg}</div>
-      <div class="footer-agency-center">
-        <strong>${escapeVisaHtml(agencyName)}</strong>
-        <div>${escapeVisaHtml(agencyNameEn)}</div>
-        ${(agencyPhone || agencyAddress) ? `<div>${escapeVisaHtml([agencyAddress, agencyPhone].filter(Boolean).join(" • "))}</div>` : ""}
-      </div>
       <div class="qr-box">${qrLeftSvg}</div>
+      <div class="footer-agency-center">
+        <strong class="agency-head-ar">${escapeVisaHtml(agencyName)}</strong>
+        <div class="agency-head-en">${escapeVisaHtml(agencyNameEn)}</div>
+        ${(agencyPhone || agencyAddress) ? `<div class="agency-contacts">${escapeVisaHtml([agencyAddress, agencyPhone].filter(Boolean).join(" • "))}</div>` : ""}
+      </div>
+      <div class="qr-box">${qrRightSvg}</div>
     </div>
 
     <!-- Machine Readable Zone (MRZ) -->

@@ -1147,6 +1147,12 @@ router.get("/branches", (req, res) => {
   if (!user) return;
 
   try {
+    const countCheck = db.prepare("SELECT COUNT(*) as c FROM branches").get() as { c: number };
+    if (!countCheck || countCheck.c === 0) {
+      db.prepare("INSERT INTO branches (name, address, phone, active) VALUES (?, ?, ?, ?)").run("المكتب الرئيسي - المركز الرئيسي (صنعاء / الرياض)", "المركز الرئيسي", "+967 1 200300", 1);
+      db.prepare("INSERT INTO branches (name, address, phone, active) VALUES (?, ?, ?, ?)").run("فرع عدن - شارع تسعين", "فرع عدن", "+967 2 300400", 1);
+      db.prepare("INSERT INTO branches (name, address, phone, active) VALUES (?, ?, ?, ?)").run("فرع الرياض - حي الملز", "فرع الرياض", "+966 11 400500", 1);
+    }
     const allowed = resolveReadableBranchFilter(user, req.query.branch_id);
     const list = getBranchesEnrichedList(db, allowed);
     res.json(list);

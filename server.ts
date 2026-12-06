@@ -1,6 +1,8 @@
 import express from "express";
 import fs from "fs";
 import path from "path";
+import http from "http";
+import https from "https";
 import { createRequire } from "node:module";
 import type { Server } from "http";
 import apiApp from "./artifacts/api-server/src/app.js";
@@ -9,6 +11,20 @@ const localRequire =
   typeof require !== "undefined"
     ? require
     : createRequire(path.join(process.cwd(), "package.json"));
+
+function getCliArgValue(flag: string): string | undefined {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === flag && i + 1 < argv.length) {
+      return argv[i + 1];
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return arg.slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
 
 function resolveDistDir(): string {
   if (process.env.APP_ROOT && fs.existsSync(path.join(process.env.APP_ROOT, "dist", "index.html"))) {
@@ -38,9 +54,16 @@ function resolveDistDir(): string {
 }
 
 let activeServer: Server | null = null;
+let activeTlsServer: https.Server | null = null;
 let activeServerInfo: { app: express.Express; server: Server; port: number } | null = null;
 
 export async function shutdownServerSafely(): Promise<void> {
+  if (activeTlsServer) {
+    await new Promise<void>((resolve) => {
+      activeTlsServer!.close(() => resolve());
+    });
+    activeTlsServer = null;
+  }
   if (activeServer) {
     await new Promise<void>((resolve) => {
       activeServer!.close(() => resolve());
@@ -48,6 +71,10 @@ export async function shutdownServerSafely(): Promise<void> {
     activeServer = null;
     activeServerInfo = null;
   }
+  try {
+    const { stopLanNetworkServices } = await import("./artifacts/api-server/src/lib/lan-network.js");
+    stopLanNetworkServices();
+  } catch {}
   try {
     const { closeDatabaseSafely } = await import("./artifacts/api-server/src/lib/sqlite.js");
     closeDatabaseSafely();
@@ -66,8 +93,10 @@ export async function startServer(portOverride?: number): Promise<{ app: express
   }
 
   const app = express();
-  const PORT = Number(portOverride ?? process.env.ELECTRON_WORKER_PORT ?? (process.env.PORT === "8080" ? 3000 : process.env.PORT)) || 3000;
-  const HOST = process.env.HOST || "0.0.0.0";
+  const cliPort = getCliArgValue("--port");
+  const cliHost = getCliArgValue("--host");
+  const PORT = Number(portOverride ?? cliPort ?? process.env.ELECTRON_WORKER_PORT ?? (process.env.PORT === "8080" ? 3000 : process.env.PORT)) || 3000;
+  const HOST = cliHost || process.env.HOST || "0.0.0.0";
 
   // Enable gzip compression across API responses, Vite dev transforms, and static assets (safe fallback if omitted)
   try {
@@ -83,13 +112,17 @@ export async function startServer(portOverride?: number): Promise<{ app: express
   // Mount API app routes
   app.use(apiApp);
 
+  const httpServer = http.createServer(app);
   const isCompiledBundle = typeof __filename !== "undefined" && __filename.endsWith(".cjs");
   const isProduction = process.env.NODE_ENV === "production" || (isCompiledBundle && process.env.NODE_ENV !== "development");
 
   if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === "true" ? false : { server: httpServer },
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -116,15 +149,40 @@ export async function startServer(portOverride?: number): Promise<{ app: express
     });
   }
 
+  // Optional TLS/HTTPS LAN listener when certificate files are configured
+  const tlsKeyPath = process.env.OMNIFLY_HTTPS_KEY;
+  const tlsCertPath = process.env.OMNIFLY_HTTPS_CERT;
+  const tlsPort = Number(process.env.OMNIFLY_HTTPS_PORT || 3443);
+  if (tlsKeyPath && tlsCertPath && fs.existsSync(tlsKeyPath) && fs.existsSync(tlsCertPath)) {
+    try {
+      const tlsServer = https.createServer(
+        {
+          key: fs.readFileSync(tlsKeyPath),
+          cert: fs.readFileSync(tlsCertPath),
+        },
+        app
+      );
+      tlsServer.on("error", (tlsErr) => {
+        console.warn("[LAN TLS] Optional HTTPS listener notice:", tlsErr.message);
+      });
+      tlsServer.listen(tlsPort, HOST, () => {
+        activeTlsServer = tlsServer;
+        console.log(`[LAN TLS] HTTPS server running on https://${HOST}:${tlsPort}`);
+      });
+    } catch (e: any) {
+      console.warn("[LAN TLS] Could not start optional HTTPS server:", e?.message || e);
+    }
+  }
+
   return new Promise((resolve, reject) => {
-    const server = app.listen(PORT, HOST, () => {
-      activeServer = server;
-      activeServerInfo = { app, server, port: PORT };
+    httpServer.on("error", (err) => {
+      reject(err);
+    });
+    httpServer.listen(PORT, HOST, () => {
+      activeServer = httpServer;
+      activeServerInfo = { app, server: httpServer, port: PORT };
       console.log(`Server running on http://${HOST}:${PORT}`);
       resolve(activeServerInfo);
-    });
-    server.on("error", (err) => {
-      reject(err);
     });
   });
 }

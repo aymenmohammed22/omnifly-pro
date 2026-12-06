@@ -130,9 +130,17 @@ export const routeLoaders = {
   syncCenter: () => import("@/pages/sync-center"),
   recycleBin: () => import("@/pages/recycle-bin"),
   whatsappChat: () => import("@/pages/whatsapp-chat"),
+  travelEmbassies: () => import("@/pages/travel-embassies"),
+  mainServerSettings: () => import("@/pages/main-server-settings"),
+  deviceManagement: () => import("@/pages/device-management"),
+  clientPortalApp: () => import("@/pages/client-portal-app"),
 } satisfies Record<string, ModuleLoader<any>>;
 
 const ROUTE_LOADER_RULES: Array<{ prefixes: string[]; loader: ModuleLoader<any> }> = [
+  { prefixes: ["/main-server-settings"], loader: routeLoaders.mainServerSettings },
+  { prefixes: ["/device-management"], loader: routeLoaders.deviceManagement },
+  { prefixes: ["/client"], loader: routeLoaders.clientPortalApp },
+  { prefixes: ["/travel-embassies", "/travel/embassies"], loader: routeLoaders.travelEmbassies },
   { prefixes: ["/portal", "/site", "/online", "/booking", "/website"], loader: routeLoaders.customerPortal },
   { prefixes: ["/branch-website", "/travel/branch-website"], loader: routeLoaders.branchWebsite },
   { prefixes: ["/website-management", "/travel/website-management"], loader: routeLoaders.websiteManagement },

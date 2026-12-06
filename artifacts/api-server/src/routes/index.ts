@@ -1,7 +1,8 @@
 import { Router } from "express";
-import { getSessionInfo, getTenantDb, isLocalDesktopMode, masterDb } from "../lib/sqlite";
+import { deleteSession, getSessionInfo, getTenantDb, isLocalDesktopMode, masterDb } from "../lib/sqlite";
 import { runWithTenant } from "../lib/tenant-context";
 import { startHybridSyncScheduler } from "../lib/sync-engine";
+import { startLanNetworkServices } from "../lib/lan-network";
 import accountingRouter from "./accounting";
 import adminRouter from "./admin";
 import auditRouter from "./audit";
@@ -21,6 +22,7 @@ import hrRouter from "./hr";
 import hybridSyncRouter from "./hybrid-sync";
 import inventoryRouter from "./inventory";
 import kdsRouter from "./kds";
+import lanRouter from "./lan";
 import licensesRouter from "./licenses";
 import onyxRouter from "./onyx";
 import ordersRouter from "./orders";
@@ -135,6 +137,13 @@ const PUBLIC_EXACT_ROUTES = new Set<string>([
   "GET /settings",
   "GET /settings/business-day",
   "POST /whatsapp/webhook/4whatsapp",
+  "GET /lan/server-info",
+  "GET /lan/events",
+  "POST /lan/devices/join-request",
+  "GET /lan/devices/pairing-status",
+  "POST /lan/devices/verify-pair",
+  "POST /lan/devices/heartbeat",
+  "GET /lan/client/download-package",
 ]);
 
 function isPublicApiRoute(method: string, reqPath: string): boolean {
@@ -214,6 +223,39 @@ router.use((req, res, next) => {
     return;
   }
 
+  // Reject remotely terminated LAN client sessions & disabled/revoked client devices
+  try {
+    const lanSess = masterDb
+      .prepare("SELECT status FROM lan_device_sessions WHERE token = ?")
+      .get(token) as { status?: string } | undefined;
+    if (lanSess && lanSess.status === "revoked") {
+      deleteSession(token);
+      res.status(401).json({
+        error: "تم إنهاء جلستك عن بُعد بواسطة مدير النظام",
+        code: "session_revoked",
+      });
+      return;
+    }
+
+    const reqLanDevId = String(req.headers?.["x-lan-device-id"] || "").trim().toUpperCase();
+    if (reqLanDevId) {
+      const lanDev = masterDb
+        .prepare("SELECT status FROM lan_devices WHERE UPPER(device_id) = ?")
+        .get(reqLanDevId) as { status?: string } | undefined;
+      if (lanDev && (lanDev.status === "disabled" || lanDev.status === "revoked")) {
+        deleteSession(token);
+        res.status(403).json({
+          error:
+            lanDev.status === "revoked"
+              ? "تم إلغاء اعتماد هذا الجهاز من قبل المدير"
+              : "هذا الجهاز معطل حالياً من لوحة إدارة الأجهزة",
+          code: lanDev.status === "revoked" ? "device_revoked" : "device_disabled",
+        });
+        return;
+      }
+    }
+  } catch {}
+
   let masterUser: { id: number; username: string; role: string; active: number; tenant_id?: number } | undefined;
   try {
     masterUser = masterDb
@@ -281,6 +323,7 @@ router.use(healthRouter);
 router.use(hrRouter);
 router.use(inventoryRouter);
 router.use(kdsRouter);
+router.use(lanRouter);
 router.use(licensesRouter);
 router.use(onyxRouter);
 router.use(ordersRouter);
@@ -315,5 +358,6 @@ router.use(whatsappChatRouter);
 router.use("/whatsapp-service", whatsappServiceRouter);
 
 startHybridSyncScheduler();
+startLanNetworkServices();
 
 export default router;
